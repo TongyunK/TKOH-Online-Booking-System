@@ -1,4 +1,4 @@
-﻿-- Link license_plates.user_id to user.id for Prisma relation / reservedBy orderBy.
+-- Link license_plates.user_id to user.id for Prisma relation / reservedBy orderBy.
 UPDATE "license_plates" SET "user_id" = NULL
 WHERE "user_id" IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM "user" u WHERE u.id = "license_plates"."user_id");
