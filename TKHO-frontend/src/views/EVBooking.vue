@@ -325,6 +325,8 @@ async function pollCalendarAvailabilityFromServer () {
   calendarPollInFlight = true
   try {
     const ok = await loadCalendarAvailability()
+    // null = 被更新的请求 abort，不计入失败退避
+    if (ok === null) return
     if (ok) {
       calendarPollFailures = 0
       calendarPollDelayMs = CALENDAR_POLL_MS_NORMAL
@@ -595,6 +597,18 @@ function closeDialog () {
 
 const bookingSubmitting = ref(false)
 
+let loadCalendarSeq = 0
+let loadCalendarAbort = null
+
+function isAbortError (error) {
+  return (
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
+/** @returns {Promise<boolean|null>} true 成功，false 失败，null 被取消/过期 */
 const loadCalendarAvailability = async () => {
   const { startYmd, endYmd } = visibleBookingRange.value
   if (!startYmd || !endYmd) {
@@ -602,18 +616,29 @@ const loadCalendarAvailability = async () => {
     availabilityLoaded.value = false
     return false
   }
+  const seq = ++loadCalendarSeq
+  loadCalendarAbort?.abort()
+  const controller = new AbortController()
+  loadCalendarAbort = controller
   try {
-    const data = await getEvCalendarAvailability({
-      startDate: startYmd,
-      endDate: endYmd
-    }, SILENT_ERROR)
+    const data = await getEvCalendarAvailability(
+      {
+        startDate: startYmd,
+        endDate: endYmd
+      },
+      { ...SILENT_ERROR, signal: controller.signal }
+    )
+    if (seq !== loadCalendarSeq) return null
     totalParkingSpaces.value = Number(data?.totalSpaces) || 0
     bookings.value = data?.availability && typeof data.availability === 'object'
       ? { ...data.availability }
       : {}
     availabilityLoaded.value = true
     return true
-  } catch {
+  } catch (error) {
+    if (seq !== loadCalendarSeq || controller.signal.aborted || isAbortError(error)) {
+      return null
+    }
     totalParkingSpaces.value = 0
     bookings.value = {}
     availabilityLoaded.value = true
@@ -709,13 +734,18 @@ async function handleBookingConfirm(bookingData) {
 
 onMounted(async () => {
   loadEvRuleNotice()
-  timePeriods.value = await fetchActiveEvTimePeriods()
-  await loadEvBookingWindow()
+  await Promise.all([
+    fetchActiveEvTimePeriods().then((periods) => {
+      timePeriods.value = periods
+    }),
+    loadEvBookingWindow()
+  ])
   await loadCalendarAvailability()
   startEvBookingWindowWatchers()
 })
 
 onUnmounted(() => {
+  loadCalendarAbort?.abort()
   stopEvBookingWindowWatchers()
 })
 </script>

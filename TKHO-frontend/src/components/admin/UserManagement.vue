@@ -1522,29 +1522,68 @@ function applyPendingFilterOptions (tableKey, filterOptions) {
   }
 }
 
+let loadActiveUsersSeq = 0
+let loadExpiredUsersSeq = 0
+let loadActiveUsersAbort = null
+let loadExpiredUsersAbort = null
+
+function isAbortError (error) {
+  return (
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
 async function loadActiveUsers ({ includeOptions = false } = {}) {
+  const seq = ++loadActiveUsersSeq
+  loadActiveUsersAbort?.abort()
+  const controller = new AbortController()
+  loadActiveUsersAbort = controller
   usersLoading.value = true
   try {
-    const payload = await listUsers(buildUserParams('user', { includeOptions }))
+    const payload = await listUsers(
+      buildUserParams('user', { includeOptions }),
+      { signal: controller.signal }
+    )
+    if (seq !== loadActiveUsersSeq) return
     const { items, total, filterOptions } = normalizeListResponse(payload)
     employeeList.value = items.map(normalizeUserRow)
     employeeTotal.value = total
     applyUserFilterOptions('user', filterOptions)
+  } catch (error) {
+    if (seq !== loadActiveUsersSeq || controller.signal.aborted || isAbortError(error)) return
+    throw error
   } finally {
-    usersLoading.value = false
+    if (seq === loadActiveUsersSeq) {
+      usersLoading.value = false
+    }
   }
 }
 
 async function loadExpiredUsers ({ includeOptions = false } = {}) {
+  const seq = ++loadExpiredUsersSeq
+  loadExpiredUsersAbort?.abort()
+  const controller = new AbortController()
+  loadExpiredUsersAbort = controller
   expiredLoading.value = true
   try {
-    const payload = await listUsers(buildUserParams('expired', { includeOptions }))
+    const payload = await listUsers(
+      buildUserParams('expired', { includeOptions }),
+      { signal: controller.signal }
+    )
+    if (seq !== loadExpiredUsersSeq) return
     const { items, total, filterOptions } = normalizeListResponse(payload)
     expiredList.value = items.map(normalizeUserRow)
     expiredTotal.value = total
     applyUserFilterOptions('expired', filterOptions)
+  } catch (error) {
+    if (seq !== loadExpiredUsersSeq || controller.signal.aborted || isAbortError(error)) return
+    throw error
   } finally {
-    expiredLoading.value = false
+    if (seq === loadExpiredUsersSeq) {
+      expiredLoading.value = false
+    }
   }
 }
 
@@ -1712,12 +1751,12 @@ onMounted(async () => {
     registrationUrl.value = `${window.location.origin}/register`
   }
   try {
+    // loadUsers() 内已含 loadActiveUserCapacity，勿重复请求
     await Promise.all([
       loadRoleAndDepartmentOptions(),
       loadUsers(),
       loadPendingUsers(),
-      loadRejectTemplatePrompts(),
-      loadActiveUserCapacity()
+      loadRejectTemplatePrompts()
     ])
   } catch (e) {
     console.error(e)
@@ -1728,6 +1767,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  loadActiveUsersAbort?.abort()
+  loadExpiredUsersAbort?.abort()
   if (searchReloadTimer) clearTimeout(searchReloadTimer)
   if (userFormModalMq) {
     userFormModalMq.removeEventListener('change', updateUserModalMaxHeight)

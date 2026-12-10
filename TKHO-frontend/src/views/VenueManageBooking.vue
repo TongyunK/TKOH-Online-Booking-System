@@ -1163,6 +1163,7 @@ import '@/styles/rich-content.css'
 import { todayYmdInAppTimeZone } from '@/utils/appTimezone'
 import { isRestrictedBookingDay } from '@/utils/bookingDateRestriction'
 import { useHkPublicHolidays } from '@/composables/useHkPublicHolidays'
+import { SILENT_ERROR } from '@/utils/requestOptions'
 import {
   DEFAULT_MEETING_EVENT_TITLE_MAX_LENGTH,
   fetchMeetingEventTitleMaxLength,
@@ -2283,9 +2284,20 @@ const sortBookingsList = (list) => {
 
 const sortedBookings = computed(() => bookings.value)
 
+function isAbortError (error) {
+  return (
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
 function reloadBookingsAfterControlChange () {
   currentPage.value = 1
-  loadBookings({ includeOptions: true }).catch((e) => console.error(e))
+  // 筛选/排序/翻页不再重复拉 filterOptions（二次全表扫描）
+  loadBookings({ includeOptions: false }).catch((e) => {
+    if (!isAbortError(e)) console.error(e)
+  })
 }
 
 const toggleSort = (key) => {
@@ -2573,7 +2585,9 @@ function goBookingsPage (page) {
   const next = Math.min(Math.max(1, page), totalPages.value)
   if (next === currentPage.value) return
   currentPage.value = next
-  loadBookings({ includeOptions: false }).catch((e) => console.error(e))
+  loadBookings({ includeOptions: false }).catch((e) => {
+    if (!isAbortError(e)) console.error(e)
+  })
 }
 
 watch(searchQuery, () => {
@@ -3245,10 +3259,23 @@ async function confirmRejectBooking () {
   }
 }
 
-const loadBookings = async ({ includeOptions = true } = {}) => {
+let loadBookingsSeq = 0
+let loadBookingsAbort = null
+const filterOptionsLoaded = ref(false)
+
+const loadBookings = async ({ includeOptions = false } = {}) => {
+  const wantOptions = includeOptions || !filterOptionsLoaded.value
+  const seq = ++loadBookingsSeq
+  loadBookingsAbort?.abort()
+  const controller = new AbortController()
+  loadBookingsAbort = controller
   bookingsLoading.value = true
   try {
-    const data = await listVenueManageBookings(buildVenueListParams({ includeOptions }))
+    const data = await listVenueManageBookings(
+      buildVenueListParams({ includeOptions: wantOptions }),
+      { ...SILENT_ERROR, signal: controller.signal }
+    )
+    if (seq !== loadBookingsSeq) return
     const { items, total, filterOptions } = normalizeManageListResponse(data)
     bookings.value = items
     bookingsTotal.value = total
@@ -3269,13 +3296,17 @@ const loadBookings = async ({ includeOptions = true } = {}) => {
         approvalStatus: filterOptionsState.value.approvalStatus || [],
         submitter: normalizePersonOptions(filterOptions.submitters)
       }
+      filterOptionsLoaded.value = true
     }
   } catch (error) {
+    if (seq !== loadBookingsSeq || controller.signal.aborted || isAbortError(error)) return
     bookings.value = []
     bookingsTotal.value = 0
     showNotice(getErrorMessage(error, 'Failed to load venue bookings'), 'Error')
   } finally {
-    bookingsLoading.value = false
+    if (seq === loadBookingsSeq) {
+      bookingsLoading.value = false
+    }
   }
 }
 
@@ -3336,6 +3367,7 @@ watch(bookingView, () => {
   closeExportMenu()
   if (isAdmin.value) {
     currentPage.value = 1
+    filterOptionsLoaded.value = false
     void loadBookings({ includeOptions: true })
   }
 })
@@ -3381,7 +3413,7 @@ onMounted(() => {
   void fetchMeetingEventTitleMaxLength().then((maxLength) => {
     meetingEventTitleMaxLength.value = maxLength
   })
-  void loadBookings()
+  void loadBookings({ includeOptions: true })
   void loadRejectPrompts()
   void loadSystemFixedPrompts()
   void loadEditableVenues()
@@ -3391,6 +3423,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  loadBookingsAbort?.abort()
   if (handleBookingModalMq) {
     handleBookingModalMq.removeEventListener('change', updateHandleBookingModalMaxHeight)
   }

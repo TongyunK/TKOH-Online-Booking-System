@@ -43,7 +43,11 @@ export class VenueCalendarController {
 
   @Get('bookings/week')
   listByWeek(@Query() query: CalendarBookingsWeekQueryDto) {
-    return this.venueCalendarService.listByWeek(query.weekStart, query.roomType);
+    return this.venueCalendarService.listByWeek(
+      query.weekStart,
+      query.roomType,
+      Boolean(query.lite),
+    );
   }
 
   @Get('bookings/month')
@@ -52,7 +56,13 @@ export class VenueCalendarController {
       query.year,
       query.month,
       query.roomType,
+      Boolean(query.lite),
     );
+  }
+
+  @Get('bookings/:id')
+  getBooking(@Param('id') id: string) {
+    return this.venueCalendarService.getBooking(id);
   }
 
   @Post('bookings')

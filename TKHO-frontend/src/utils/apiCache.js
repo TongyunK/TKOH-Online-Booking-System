@@ -21,6 +21,12 @@ export function invalidateCachedValue (key) {
   cache.delete(key)
 }
 
+export function invalidateCachedPrefix (prefix) {
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(prefix)) cache.delete(key)
+  }
+}
+
 export async function getCachedOrFetch (key, ttlMs, fetcher) {
   const cached = getCachedValue(key)
   if (cached != null) return cached

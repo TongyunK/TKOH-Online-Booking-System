@@ -1,7 +1,7 @@
 import request from './request'
 
-export function listUsers (params) {
-  return request.get('/user-management/users', { params })
+export function listUsers (params, config = {}) {
+  return request.get('/user-management/users', { params, ...config })
 }
 
 export function getActiveUserCapacity () {

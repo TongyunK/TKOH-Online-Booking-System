@@ -14,6 +14,7 @@ import { isSuperAdminAuth } from '../auth/super-admin.util';
 import { isAdminRole } from '../auth/admin-role.util';
 import { consumeVenueQuota, releaseVenueQuota } from '../common/user-quota';
 import { DisplayEventsService } from '../display-events/display-events.service';
+import { VenueRedisCacheService } from '../redis/venue-redis-cache.service';
 import {
   buildVenueTeaServiceJson,
   normalizeVenueTeaService,
@@ -28,6 +29,44 @@ import {
   userDisplayNameSelect,
 } from '../common/user-display-name';
 
+/** 日历列表只 select 展示所需字段，减少 IO；不读茶歇 JSON */
+const bookingListSelect = {
+  id: true,
+  venueId: true,
+  bookingDate: true,
+  startTime: true,
+  endTime: true,
+  attendees: true,
+  meetingTitle: true,
+  notes: true,
+  status: true,
+  approvalStatus: true,
+  teaServiceRequired: true,
+  displayOnHomepage: true,
+  venue: { select: { id: true, name: true, color: true, tab: true, venueType: true } },
+  reservedBy: {
+    select: {
+      id: true,
+      ...userDisplayNameSelect,
+      contact: true,
+      email: true,
+      department: { select: { department_name: true } },
+    },
+  },
+} satisfies Prisma.VenueBookingsSelect;
+
+/** 月/周色条：含会议名供 +N / 气泡标题；预订人等悬停再拉 */
+const bookingLiteSelect = {
+  id: true,
+  venueId: true,
+  bookingDate: true,
+  startTime: true,
+  endTime: true,
+  meetingTitle: true,
+  venue: { select: { id: true, name: true, color: true } },
+} satisfies Prisma.VenueBookingsSelect;
+
+/** 写路径 findUnique/update 仍用 include，字段与 list select 对齐 */
 const bookingInclude = {
   venue: { select: { id: true, name: true, color: true, tab: true, venueType: true } },
   reservedBy: {
@@ -39,10 +78,11 @@ const bookingInclude = {
       department: { select: { department_name: true } },
     },
   },
-  venueTeaService: { select: { teaService: true } },
 } satisfies Prisma.VenueBookingsInclude;
 
-type BookingRow = Prisma.VenueBookingsGetPayload<{ include: typeof bookingInclude }>;
+type BookingRow =
+  | Prisma.VenueBookingsGetPayload<{ select: typeof bookingListSelect }>
+  | Prisma.VenueBookingsGetPayload<{ include: typeof bookingInclude }>;
 
 @Injectable()
 export class VenueCalendarService {
@@ -51,6 +91,7 @@ export class VenueCalendarService {
     private readonly hkPublicHolidaysService: HkPublicHolidaysService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly displayEvents: DisplayEventsService,
+    private readonly venueCache: VenueRedisCacheService,
   ) {}
 
   private notifyVenueDisplays(reason: string) {
@@ -283,6 +324,24 @@ export class VenueCalendarService {
       teaServiceRequired: row.teaServiceRequired,
       displayOnHomepage: row.displayOnHomepage !== false,
       isBlocked: false,
+      lite: false,
+    };
+  }
+
+  private mapLiteCalendarBooking(
+    row: Prisma.VenueBookingsGetPayload<{ select: typeof bookingLiteSelect }>,
+  ) {
+    return {
+      id: row.id.toString(),
+      venueId: row.venueId != null ? Number(row.venueId) : null,
+      roomName: row.venue?.name ?? '',
+      date: this.formatCalendarDateOnly(row.bookingDate),
+      startTime: this.formatTimeValue(row.startTime),
+      endTime: this.formatTimeValue(row.endTime),
+      topic: row.meetingTitle ?? '',
+      color: row.venue?.color ?? '#3b82f6',
+      isBlocked: false,
+      lite: true,
     };
   }
 
@@ -318,18 +377,27 @@ export class VenueCalendarService {
     end: Date,
     roomType?: string,
   ): Prisma.VenueBookingsWhereInput {
+    // 避免 mode:insensitive，便于走 booking_date 索引；状态写入侧已统一小写
     const where: Prisma.VenueBookingsWhereInput = {
       AND: [
         {
-          OR: [
-            { bookingType: null },
-            { bookingType: 'venue' },
-          ],
+          OR: [{ bookingType: null }, { bookingType: 'venue' }],
         },
         {
           OR: [
             { status: null },
-            { status: { not: 'cancelled', mode: 'insensitive' } },
+            {
+              status: {
+                notIn: [
+                  'cancelled',
+                  'Canceled',
+                  'CANCELLED',
+                  'Cancelled',
+                  'canceled',
+                  'CANCELED',
+                ],
+              },
+            },
           ],
         },
         {
@@ -337,8 +405,14 @@ export class VenueCalendarService {
             { approvalStatus: null },
             {
               approvalStatus: {
-                in: ['pending', 'approved'],
-                mode: 'insensitive',
+                in: [
+                  'pending',
+                  'approved',
+                  'Pending',
+                  'Approved',
+                  'PENDING',
+                  'APPROVED',
+                ],
               },
             },
           ],
@@ -399,65 +473,94 @@ export class VenueCalendarService {
     };
   }
 
+  private async listCalendarCached(
+    view: 'day' | 'week' | 'month' | 'range',
+    startDate: Date,
+    endDate: Date,
+    roomType?: string,
+    lite = false,
+  ) {
+    const cacheView = lite ? `${view}-lite` : view;
+    const startKey = this.formatDateOnlyUtc(startDate);
+    const endKey = this.formatDateOnlyUtc(endDate);
+    const cached = await this.venueCache.getCalendarList<{
+      view: string;
+      range: { start: string; end: string };
+      bookings: Record<string, unknown>[];
+    }>(cacheView, startKey, endKey, roomType);
+    if (cached) return cached;
+
+    const where = this.calendarBookingWhere(startDate, endDate, roomType);
+    const orderBy = [
+      { bookingDate: 'asc' as const },
+      { startTime: 'asc' as const },
+      { venueId: 'asc' as const },
+    ];
+
+    let bookings: Record<string, unknown>[];
+    if (lite) {
+      const rows = await this.prisma.venueBookings.findMany({
+        where,
+        orderBy,
+        select: bookingLiteSelect,
+      });
+      bookings = rows.map((r) => this.mapLiteCalendarBooking(r));
+    } else {
+      const rows = await this.prisma.venueBookings.findMany({
+        where,
+        orderBy,
+        select: bookingListSelect,
+      });
+      bookings = rows.map((r) => this.mapCalendarBooking(r));
+    }
+
+    const payload = this.wrapCalendarList(view, startDate, endDate, bookings);
+    await this.venueCache.setCalendarList(
+      cacheView,
+      startKey,
+      endKey,
+      roomType,
+      payload,
+    );
+    return payload;
+  }
+
   async listByRange(start: string, end: string, roomType?: string) {
     const startDate = this.parseDateOnly(start);
     const endDate = this.parseDateOnly(end);
-    const rows = await this.prisma.venueBookings.findMany({
-      where: this.calendarBookingWhere(startDate, endDate, roomType),
-      orderBy: [
-        { bookingDate: 'asc' },
-        { startTime: 'asc' },
-        { venueId: 'asc' },
-      ],
-      include: bookingInclude,
-    });
-    const bookings = rows.map((r) => this.mapCalendarBooking(r));
-    return this.wrapCalendarList('range', startDate, endDate, bookings);
+    return this.listCalendarCached('range', startDate, endDate, roomType);
   }
 
   async listByDate(date: string, roomType?: string) {
     const start = this.parseDateOnly(date);
-    const rows = await this.prisma.venueBookings.findMany({
-      where: this.calendarBookingWhere(start, start, roomType),
-      orderBy: [
-        { bookingDate: 'asc' },
-        { startTime: 'asc' },
-        { venueId: 'asc' },
-      ],
-      include: bookingInclude,
-    });
-    const bookings = rows.map((r) => this.mapCalendarBooking(r));
-    return this.wrapCalendarList('day', start, start, bookings);
+    return this.listCalendarCached('day', start, start, roomType);
   }
 
-  async listByWeek(weekStart: string, roomType?: string) {
+  async listByWeek(weekStart: string, roomType?: string, lite = false) {
     const { start, end } = this.getWeekDateRange(weekStart);
-    const rows = await this.prisma.venueBookings.findMany({
-      where: this.calendarBookingWhere(start, end, roomType),
-      orderBy: [
-        { bookingDate: 'asc' },
-        { startTime: 'asc' },
-        { venueId: 'asc' },
-      ],
-      include: bookingInclude,
-    });
-    const bookings = rows.map((r) => this.mapCalendarBooking(r));
-    return this.wrapCalendarList('week', start, end, bookings);
+    return this.listCalendarCached('week', start, end, roomType, lite);
   }
 
-  async listByMonth(year: number, month: number, roomType?: string) {
+  async listByMonth(
+    year: number,
+    month: number,
+    roomType?: string,
+    lite = false,
+  ) {
     const { start, end } = this.getMonthGridDateRange(year, month);
-    const rows = await this.prisma.venueBookings.findMany({
-      where: this.calendarBookingWhere(start, end, roomType),
-      orderBy: [
-        { bookingDate: 'asc' },
-        { startTime: 'asc' },
-        { venueId: 'asc' },
-      ],
-      include: bookingInclude,
+    return this.listCalendarCached('month', start, end, roomType, lite);
+  }
+
+  async getBooking(id: string) {
+    if (!/^\d+$/.test(String(id || '').trim())) {
+      throw new BadRequestException('Invalid booking id');
+    }
+    const row = await this.prisma.venueBookings.findUnique({
+      where: { id: BigInt(id) },
+      select: bookingListSelect,
     });
-    const bookings = rows.map((r) => this.mapCalendarBooking(r));
-    return this.wrapCalendarList('month', start, end, bookings);
+    if (!row) throw new NotFoundException('Booking not found');
+    return this.mapCalendarBooking(row);
   }
 
   private async findVenueByName(roomName: string) {

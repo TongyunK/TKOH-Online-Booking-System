@@ -23,7 +23,8 @@
             :fallback-day="cellDate.getDate()"
             :rooms="selectedRooms"
             default-color="#f97316"
-            :teleported="popoverTeleported"
+            :teleported="false"
+            :lazy-detail="lazyDetail"
           >
             <template #reference>
               <button
@@ -90,6 +91,10 @@ const props = defineProps({
   selectedRooms: {
     type: Array,
     default: () => []
+  },
+  lazyDetail: {
+    type: Boolean,
+    default: false
   }
 })
 

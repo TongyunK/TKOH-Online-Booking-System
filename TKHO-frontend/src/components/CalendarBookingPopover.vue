@@ -4,18 +4,19 @@
     :fallback-placements="bookingFallbackPlacements"
     :width="380"
     trigger="hover"
-    :show-after="180"
+    :show-after="120"
     :hide-after="80"
     :teleported="resolvedTeleported"
     :popper-options="bookingPopperOptions"
     popper-class="calendar-booking-popover"
-    @show="emit('visible-change', true)"
-    @hide="emit('visible-change', false)"
+    @show="onPopoverShow"
+    @hide="onPopoverHide"
   >
     <template #default>
+      <!-- 固定五行结构，避免 Loading↔正文切换导致高度变化、Popper 二次定位闪烁 -->
       <div class="booking-popover-body">
         <div class="booking-popover-title" :style="popoverTitleStyle">
-          {{ booking.topic || booking.notes || 'Booking' }}
+          {{ displayBooking.topic || displayBooking.notes || 'Booking' }}
         </div>
         <div class="booking-popover-row">
           <el-icon class="booking-popover-icon"><Clock /></el-icon>
@@ -27,19 +28,20 @@
         </div>
         <div class="booking-popover-row">
           <el-icon class="booking-popover-icon"><User /></el-icon>
-          <span>{{ formatPopoverReservedByLine() }}</span>
+          <span :class="{ 'is-placeholder': contactPending }">{{ formatPopoverReservedByLine() }}</span>
         </div>
         <div class="booking-popover-row">
           <el-icon class="booking-popover-icon"><Phone /></el-icon>
-          <span>{{ getBookingContact() }}</span>
+          <span :class="{ 'is-placeholder': contactPending }">{{ getBookingContact() }}</span>
         </div>
         <div class="booking-popover-row">
           <el-icon class="booking-popover-icon"><Message /></el-icon>
-          <span>{{ getBookingEmail() }}</span>
+          <span :class="{ 'is-placeholder': contactPending }">{{ getBookingEmail() }}</span>
         </div>
       </div>
     </template>
     <template #reference>
+      <!-- 不要再包一层 display:contents，Popper 会量到 0x0 导致气泡跑到左上角 -->
       <slot name="reference" />
     </template>
   </el-popover>
@@ -52,6 +54,7 @@ import {
   HTML_ZOOM_BREAKPOINT_MQ,
   createBrowserViewportPopperOptions
 } from '@/utils/venueCalendarApi'
+import { getVenueBooking } from '@/api/calendar'
 
 /** 右侧不够时翻到左侧，避免伸出浏览器窗口 */
 const bookingFallbackPlacements = [
@@ -62,6 +65,10 @@ const bookingFallbackPlacements = [
   'bottom-start'
 ]
 const bookingPopperOptions = createBrowserViewportPopperOptions()
+
+/** 跨气泡复用详情，避免同月反复悬停打接口 */
+const detailCache = new Map()
+const detailInflight = new Map()
 
 const props = defineProps({
   booking: {
@@ -92,13 +99,30 @@ const props = defineProps({
   rooms: {
     type: Array,
     default: () => []
+  },
+  /** 月/周视图 lite 列表：悬停再拉预订人/联系方式 */
+  lazyDetail: {
+    type: Boolean,
+    default: false
   }
 })
 
 const emit = defineEmits(['visible-change'])
 
 const autoTeleported = ref(true)
+const detail = ref(null)
 let zoomBreakpointMq = null
+let detailSeq = 0
+
+const displayBooking = computed(() => {
+  if (!detail.value) return props.booking
+  return { ...props.booking, ...detail.value, lite: false }
+})
+
+const contactPending = computed(() => {
+  if (!needsLazyDetail()) return false
+  return !detail.value
+})
 
 function syncAutoTeleported () {
   if (typeof window === 'undefined') return
@@ -112,8 +136,69 @@ const resolvedTeleported = computed(() => {
 })
 
 const popoverTitleStyle = computed(() =>
-  getCalendarBookingPopoverTitleStyle(props.booking, props.rooms)
+  getCalendarBookingPopoverTitleStyle(displayBooking.value, props.rooms)
 )
+
+function needsLazyDetail () {
+  if (!props.lazyDetail) return false
+  if (props.booking?.isBlocked) return false
+  const id = String(props.booking?.id ?? '')
+  if (!/^\d+$/.test(id)) return false
+  return Boolean(props.booking?.lite) || !String(props.booking?.reservedBy || '').trim()
+}
+
+function applyCachedDetailSync () {
+  if (!needsLazyDetail()) return
+  const id = String(props.booking.id)
+  if (!detailCache.has(id)) return
+  detail.value = detailCache.get(id)
+}
+
+async function loadDetail () {
+  if (!needsLazyDetail()) return
+  const id = String(props.booking.id)
+  if (detailCache.has(id)) {
+    detail.value = detailCache.get(id)
+    return
+  }
+  if (detailInflight.has(id)) {
+    try {
+      detail.value = await detailInflight.get(id)
+    } catch {
+      /* ignore */
+    }
+    return
+  }
+  const seq = ++detailSeq
+  const promise = getVenueBooking(id, { silentError: true })
+    .then((data) => {
+      detailCache.set(id, data)
+      return data
+    })
+    .finally(() => {
+      detailInflight.delete(id)
+    })
+  detailInflight.set(id, promise)
+  try {
+    const data = await promise
+    if (seq !== detailSeq) return
+    detail.value = data
+  } catch (error) {
+    if (seq !== detailSeq) return
+    console.error('Failed to load booking detail:', error)
+  }
+}
+
+function onPopoverShow () {
+  // 缓存命中时先同步灌入，首帧就是完整信息，避免先空后填的二次闪动
+  applyCachedDetailSync()
+  emit('visible-change', true)
+  void loadDetail()
+}
+
+function onPopoverHide () {
+  emit('visible-change', false)
+}
 
 onMounted(() => {
   syncAutoTeleported()
@@ -122,26 +207,32 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  detailSeq += 1
   zoomBreakpointMq?.removeEventListener('change', syncAutoTeleported)
   zoomBreakpointMq = null
   emit('visible-change', false)
 })
 
 function getBookingContact() {
-  return props.booking.contact ?? props.booking.contactNumber ?? props.booking.phone ?? props.booking.tel ?? 'N/A'
+  if (contactPending.value) return '…'
+  const b = displayBooking.value
+  return b.contact ?? b.contactNumber ?? b.phone ?? b.tel ?? 'N/A'
 }
 
 function getBookingEmail() {
-  const email = props.booking.email ?? props.booking.contactEmail ?? props.booking.reservedByEmail
+  if (contactPending.value) return '…'
+  const b = displayBooking.value
+  const email = b.email ?? b.contactEmail ?? b.reservedByEmail
   const text = email == null ? '' : String(email).trim()
   return text || 'N/A'
 }
 
 function resolveBookingDate() {
-  if (props.booking.date) {
-    const raw = String(props.booking.date).trim()
+  const b = displayBooking.value
+  if (b.date) {
+    const raw = String(b.date).trim()
     if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return new Date(`${raw}T12:00:00`)
-    return new Date(props.booking.date)
+    return new Date(b.date)
   }
   if (typeof props.fallbackDay === 'number') {
     return new Date(
@@ -161,19 +252,23 @@ function formatPopoverDateTime() {
     month: 'long',
     year: 'numeric'
   })
-  return `${dateStr} ${props.booking.startTime || ''}-${props.booking.endTime || ''}`.trim()
+  const b = displayBooking.value
+  return `${dateStr} ${b.startTime || ''}-${b.endTime || ''}`.trim()
 }
 
 function formatPopoverRoomLine() {
-  const name = props.booking.roomName?.trim()
+  const b = displayBooking.value
+  const name = b.roomName?.trim()
   if (!name) return '—'
-  if (props.booking.roomCode) return `${name} (${props.booking.roomCode})`
+  if (b.roomCode) return `${name} (${b.roomCode})`
   return name
 }
 
 function formatPopoverReservedByLine() {
-  const name = String(props.booking.reservedBy ?? '').trim() || 'N/A'
-  const department = String(props.booking.department ?? '').trim()
+  if (contactPending.value) return '…'
+  const b = displayBooking.value
+  const name = String(b.reservedBy ?? '').trim() || 'N/A'
+  const department = String(b.department ?? '').trim()
   if (department) return `${name} (${department})`
   return name
 }
@@ -225,4 +320,7 @@ function formatPopoverReservedByLine() {
   color: #6b7280;
 }
 
+.calendar-booking-popover .is-placeholder {
+  color: #9ca3af;
+}
 </style>

@@ -14,13 +14,34 @@ const showStatusDialog = (message, type = 'error') => {
 
 const NETWORK_ERROR_MESSAGE = 'Network error, please check your connection'
 const NETWORK_ERROR_DEBOUNCE_MS = 8000
+/** 后端 watch 重启 / 代理瞬时不可达：对安全方法自动重试后再提示 */
+const TRANSIENT_RETRY_MAX = 2
+const TRANSIENT_RETRY_BASE_MS = 450
 let lastNetworkErrorAt = 0
+
+/** 关页/刷新瞬间浏览器会掐请求，常变成 ERR_NETWORK 而非 cancel */
+let suppressNetworkDialogUntil = 0
+if (typeof window !== 'undefined') {
+  const bumpSuppress = () => {
+    suppressNetworkDialogUntil = Date.now() + 2500
+  }
+  window.addEventListener('pagehide', bumpSuppress)
+  window.addEventListener('beforeunload', bumpSuppress)
+}
 
 const showNetworkErrorDebounced = () => {
   const now = Date.now()
+  if (now < suppressNetworkDialogUntil) return
   if (now - lastNetworkErrorAt < NETWORK_ERROR_DEBOUNCE_MS) return
   lastNetworkErrorAt = now
   showStatusDialog(NETWORK_ERROR_MESSAGE, 'error')
+}
+
+const showTimeoutErrorDebounced = () => {
+  const now = Date.now()
+  if (now - lastNetworkErrorAt < NETWORK_ERROR_DEBOUNCE_MS) return
+  lastNetworkErrorAt = now
+  showStatusDialog('Request timed out, please try again', 'error')
 }
 
 // 创建 axios 实例
@@ -31,6 +52,62 @@ const request = axios.create({
     'Content-Type': 'application/json'
   }
 })
+
+function isCanceledRequest (error, config) {
+  const code = error?.code
+  const name = error?.name
+  const message = String(error?.message || '')
+  return (
+    Boolean(config?.signal?.aborted) ||
+    axios.isCancel?.(error) ||
+    code === 'ERR_CANCELED' ||
+    name === 'CanceledError' ||
+    name === 'AbortError' ||
+    /abort|cancel/i.test(message)
+  )
+}
+
+function isTimeoutError (error) {
+  const code = error?.code
+  const message = String(error?.message || '')
+  return code === 'ECONNABORTED' || /timeout/i.test(message)
+}
+
+/** 瞬时断连：无响应、空响应、或代理在后端重启时返回的网关错误 */
+function isTransientConnectivityError (error) {
+  if (isCanceledRequest(error, error?.config)) return false
+  if (isTimeoutError(error)) return false
+  const status = error?.response?.status
+  if (status === 502 || status === 503 || status === 504) return true
+  if (error?.response) return false
+  const code = error?.code
+  return (
+    code === 'ERR_NETWORK' ||
+    code === 'ERR_EMPTY_RESPONSE' ||
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    !code
+  )
+}
+
+function canRetryTransient (config) {
+  if (!config || config.disableTransientRetry) return false
+  const method = String(config.method || 'get').toLowerCase()
+  if (method !== 'get' && method !== 'head') return false
+  const count = Number(config.__transientRetryCount || 0)
+  return count < TRANSIENT_RETRY_MAX
+}
+
+function delay (ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function retryTransientRequest (error) {
+  const config = error.config
+  config.__transientRetryCount = Number(config.__transientRetryCount || 0) + 1
+  await delay(TRANSIENT_RETRY_BASE_MS * config.__transientRetryCount)
+  return request(config)
+}
 
 // 请求拦截器
 request.interceptors.request.use(
@@ -124,7 +201,7 @@ request.interceptors.response.use(
     }
     return res
   },
-  (error) => {
+  async (error) => {
     const normalizeMessage = (payload, fallback = 'Request failed') => {
       const raw = payload?.message
       if (Array.isArray(raw)) return raw[0] || fallback
@@ -132,20 +209,37 @@ request.interceptors.response.use(
       return fallback
     }
     const { response, config } = error
-    const skipGlobalDialog = skipsGlobalErrorDialog(config)
-    if (response) {
-      switch (response.status) {
+
+    // 主动取消：不是故障，不提示、不重试
+    if (isCanceledRequest(error, config)) {
+      return Promise.reject(error)
+    }
+
+    // 瞬时断连：先自动重试（解决 Nest watch 重启窗口），失败后再提示
+    if (canRetryTransient(config) && isTransientConnectivityError(error)) {
+      try {
+        return await retryTransientRequest(error)
+      } catch (retryError) {
+        error = retryError
+      }
+    }
+
+    const skipGlobalDialog = skipsGlobalErrorDialog(error.config || config)
+    const finalResponse = error.response
+
+    if (finalResponse) {
+      switch (finalResponse.status) {
         case 401: {
-          const url = response.config?.url || ''
+          const url = finalResponse.config?.url || ''
           const isLoginAttempt = url.includes('/auth/login')
           const userStore = useUserStore()
           if (
             !isLoginAttempt &&
-            !isPublicPointsToNoteRequest(config) &&
-            !isPublicBookingNoticesRequest(config) &&
-            !isPublicTeaServiceDisplayRequest(config) &&
-            !isPublicVenueDisplayRequest(config) &&
-            !isPublicEvDisplayRequest(config)
+            !isPublicPointsToNoteRequest(error.config || config) &&
+            !isPublicBookingNoticesRequest(error.config || config) &&
+            !isPublicTeaServiceDisplayRequest(error.config || config) &&
+            !isPublicVenueDisplayRequest(error.config || config) &&
+            !isPublicEvDisplayRequest(error.config || config)
           ) {
             userStore.logout()
             if (!isOnPublicRoute()) {
@@ -157,7 +251,7 @@ request.interceptors.response.use(
         }
         case 403:
           if (!skipGlobalDialog) {
-            showStatusDialog(normalizeMessage(response.data, 'Access denied'), 'error')
+            showStatusDialog(normalizeMessage(finalResponse.data, 'Access denied'), 'error')
           }
           break
         case 404:
@@ -166,17 +260,30 @@ request.interceptors.response.use(
           }
           break
         case 500:
+        case 502:
+        case 503:
+        case 504:
           if (!skipGlobalDialog) {
-            showStatusDialog(normalizeMessage(response.data, 'Server error'), 'error')
+            showStatusDialog(
+              normalizeMessage(
+                finalResponse.data,
+                finalResponse.status === 500 ? 'Server error' : 'Service temporarily unavailable'
+              ),
+              'error'
+            )
           }
           break
         default:
           if (!skipGlobalDialog) {
-            showStatusDialog(normalizeMessage(response.data), 'error')
+            showStatusDialog(normalizeMessage(finalResponse.data), 'error')
           }
       }
     } else if (!skipGlobalDialog) {
-      showNetworkErrorDebounced()
+      if (isTimeoutError(error)) {
+        showTimeoutErrorDebounced()
+      } else {
+        showNetworkErrorDebounced()
+      }
     }
     return Promise.reject(error)
   }

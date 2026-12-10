@@ -242,7 +242,7 @@ export class LicensePlateManagementService {
 
     if (dto.corpId !== undefined || dto.ownerName !== undefined) {
       const owner = await this.resolveOwnerUser(dto.corpId, dto.ownerName);
-      data.user_id = owner.id;
+      data.user = { connect: { id: owner.id } };
     }
 
     try {

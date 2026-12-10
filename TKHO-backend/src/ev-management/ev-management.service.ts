@@ -561,6 +561,162 @@ export class EvManagementService {
     return 'upcoming';
   }
 
+  private async resolveUserIdsFromDisplayLabels(
+    labels: string[],
+  ): Promise<bigint[]> {
+    const labelSet = new Set(
+      labels.map((label) => String(label || '').trim()).filter(Boolean),
+    );
+    if (!labelSet.size) return [];
+
+    const users = await this.prisma.user.findMany({
+      select: { id: true, ...userDisplayNameSelect },
+    });
+
+    const ids: bigint[] = [];
+    for (const user of users) {
+      const label = formatUserDisplayName(user);
+      if (label && labelSet.has(label)) ids.push(user.id);
+    }
+    return ids;
+  }
+
+  private async findEvManageBookingsByIdCursor(
+    where: Prisma.EvBookingsWhereInput,
+    include: {
+      licensePlate: { select: { plate_number: true; user_id: true } };
+      slot: { select: { evSpace: true } };
+      period: { select: { period: true; startTime: true; endTime: true } };
+    },
+    batchSize = 500,
+  ) {
+    const rows: Array<{
+      id: bigint;
+      userCorpId: string | null;
+      submitterUserId: bigint | null;
+      licensePlateId: bigint;
+      slotId: bigint;
+      periodId: bigint | null;
+      bookingDate: Date;
+      bookedOn: Date | null;
+      createdAt: Date;
+      status: string;
+      licensePlate: { plate_number: string; user_id: bigint | null } | null;
+      slot: { evSpace: string };
+      period: { period: string; startTime: Date; endTime: Date } | null;
+    }> = [];
+    let cursorId: bigint | undefined;
+    for (;;) {
+      const batch = await this.prisma.evBookings.findMany({
+        where,
+        include,
+        orderBy: { id: 'asc' },
+        take: batchSize,
+        ...(cursorId != null
+          ? { cursor: { id: cursorId }, skip: 1 }
+          : {}),
+      });
+      if (!batch.length) break;
+      rows.push(...batch);
+      cursorId = batch[batch.length - 1].id;
+      if (batch.length < batchSize) break;
+    }
+    return rows;
+  }
+
+  private async buildEvManageFilterOptions(
+    optionWhere: Prisma.EvBookingsWhereInput,
+  ) {
+    const labelCompare = (a: string, b: string) =>
+      a.localeCompare(b, undefined, { sensitivity: 'base' });
+
+    const [plateRows, spaceRows, ownerPlateRows, submitterRows] =
+      await Promise.all([
+        this.prisma.evBookings.findMany({
+          where: optionWhere,
+          select: {
+            licensePlate: { select: { plate_number: true } },
+          },
+          distinct: ['licensePlateId'],
+        }),
+        this.prisma.evBookings.findMany({
+          where: optionWhere,
+          select: { slot: { select: { evSpace: true } } },
+          distinct: ['slotId'],
+        }),
+        this.prisma.evBookings.findMany({
+          where: optionWhere,
+          select: {
+            licensePlate: {
+              select: {
+                user_id: true,
+                user: {
+                  select: { id: true, ...userDisplayNameSelect },
+                },
+              },
+            },
+          },
+          distinct: ['licensePlateId'],
+        }),
+        this.prisma.evBookings.findMany({
+          where: {
+            AND: [optionWhere, { submitterUserId: { not: null } }],
+          },
+          select: {
+            submitterUserId: true,
+            submitter: {
+              select: { id: true, ...userDisplayNameSelect },
+            },
+          },
+          distinct: ['submitterUserId'],
+        }),
+      ]);
+
+    const licensePlates = [
+      ...new Set(
+        plateRows
+          .map((row) => String(row.licensePlate?.plate_number || '').trim())
+          .filter(Boolean),
+      ),
+    ].sort(labelCompare);
+
+    const spaces = [
+      ...new Set(
+        spaceRows
+          .map((row) => String(row.slot?.evSpace || '').trim())
+          .filter(Boolean),
+      ),
+    ].sort(labelCompare);
+
+    const reservedByMap = new Map<string, string>();
+    for (const row of ownerPlateRows) {
+      const user = row.licensePlate?.user;
+      const id = row.licensePlate?.user_id ?? user?.id;
+      if (id == null) continue;
+      const label = formatUserDisplayName(user);
+      if (label) reservedByMap.set(id.toString(), label);
+    }
+
+    const submitterMap = new Map<string, string>();
+    for (const row of submitterRows) {
+      const id = row.submitterUserId ?? row.submitter?.id;
+      if (id == null) continue;
+      const label = formatUserDisplayName(row.submitter);
+      if (label) submitterMap.set(id.toString(), label);
+    }
+
+    return {
+      licensePlates,
+      spaces,
+      reservedBy: [...reservedByMap.entries()]
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => labelCompare(a.label, b.label)),
+      submitters: [...submitterMap.entries()]
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => labelCompare(a.label, b.label)),
+    };
+  }
+
   private async resolveBookingOwners(
     rows: Array<{
       userCorpId: string | null;
@@ -944,22 +1100,33 @@ export class EvManagementService {
         .filter((part) => /^\d+$/.test(part))
         .map((part) => BigInt(part));
 
-    const reservedByUserIds = parseIdCsv(query.reservedByUserIds);
+    let reservedByUserIds = parseIdCsv(query.reservedByUserIds);
+    let submitterUserIds = parseIdCsv(query.submitterUserIds);
+
+    const reservedByLabels = this.parseCsv(query.reservedBy);
+    const submitterLabels = this.parseCsv(query.submitters);
+    let labelFilterEmpty = false;
+    if (!reservedByUserIds.length && reservedByLabels.length) {
+      reservedByUserIds = await this.resolveUserIdsFromDisplayLabels(
+        reservedByLabels,
+      );
+      if (!reservedByUserIds.length) labelFilterEmpty = true;
+    }
+    if (!submitterUserIds.length && submitterLabels.length) {
+      submitterUserIds = await this.resolveUserIdsFromDisplayLabels(
+        submitterLabels,
+      );
+      if (!submitterUserIds.length) labelFilterEmpty = true;
+    }
+
     if (reservedByUserIds.length) {
       and.push({
         licensePlate: { is: { user_id: { in: reservedByUserIds } } },
       });
     }
-    const submitterUserIds = parseIdCsv(query.submitterUserIds);
     if (submitterUserIds.length) {
       and.push({ submitterUserId: { in: submitterUserIds } });
     }
-
-    const reservedByLabels = this.parseCsv(query.reservedBy);
-    const submitterLabels = this.parseCsv(query.submitters);
-    const needsPostFilter =
-      (!reservedByUserIds.length && reservedByLabels.length > 0) ||
-      (!submitterUserIds.length && submitterLabels.length > 0);
 
     const where: Prisma.EvBookingsWhereInput = and.length
       ? and.length === 1
@@ -1010,15 +1177,18 @@ export class EvManagementService {
         { id: 'desc' },
       ];
     } else if (sortBy === 'reservedBy') {
-      // 车牌所属用户姓名需解析后内存排序；SQL 先按日期稳住分页扫描
-      orderBy = [{ bookingDate: 'asc' }, { id: 'desc' }];
+      orderBy = [
+        { licensePlate: { user: { lastName: sortOrder } } },
+        { licensePlate: { user: { firstName: sortOrder } } },
+        { licensePlate: { user: { corpId: sortOrder } } },
+        { id: 'desc' },
+      ];
     }
 
     if (
       !primaryIsDate &&
       (effectiveSecondaryBy === 'bookingDateTime' ||
-        effectiveSecondaryBy === 'date') &&
-      sortBy !== 'reservedBy'
+        effectiveSecondaryBy === 'date')
     ) {
       const withoutId = orderBy.filter((item) => !('id' in item));
       orderBy = [
@@ -1028,78 +1198,32 @@ export class EvManagementService {
       ];
     }
 
-    const nameSort = sortBy === 'reservedBy' || sortBy === 'submitter';
-    const needsFullScan = needsPostFilter || wantAll || nameSort;
-
     const include = {
       licensePlate: { select: { plate_number: true, user_id: true } },
       slot: { select: { evSpace: true } },
       period: { select: { period: true, startTime: true, endTime: true } },
     } as const;
 
-    const rows = await this.prisma.evBookings.findMany({
-      where,
-      include,
-      orderBy,
-      skip: needsFullScan ? 0 : (page - 1) * pageSize,
-      take: needsFullScan ? 5000 : pageSize,
-    });
+    const rows = labelFilterEmpty
+      ? []
+      : wantAll
+        ? await this.findEvManageBookingsByIdCursor(where, include)
+        : await this.prisma.evBookings.findMany({
+            where,
+            include,
+            orderBy,
+            skip: (page - 1) * pageSize,
+            take: pageSize,
+          });
 
     const owners = await this.resolveBookingOwners(rows);
-    const comparePersonLabel = (a: string, b: string) =>
-      String(a || '').localeCompare(String(b || ''), undefined, {
-        sensitivity: 'base',
-        numeric: true,
-      });
-
-    let mapped: ReturnType<EvManagementService['mapManageBookingRow']>[];
-    if (nameSort) {
-      const dir = sortOrder === 'asc' ? 1 : -1;
-      const key = sortBy === 'reservedBy' ? 'reservedBy' : 'submitter';
-      const secondaryDate =
-        effectiveSecondaryBy === 'bookingDateTime' ||
-        effectiveSecondaryBy === 'date' ||
-        !effectiveSecondaryBy;
-      const dateDir = effectiveSecondaryOrder === 'asc' ? 1 : -1;
-      const enriched = rows.map((row) => ({
-        row,
-        mapped: this.mapManageBookingRow(row, owners),
-      }));
-      enriched.sort((left, right) => {
-        const cmp = comparePersonLabel(
-          String((left.mapped as any)[key] || ''),
-          String((right.mapped as any)[key] || ''),
-        );
-        if (cmp !== 0) return cmp * dir;
-        if (secondaryDate) {
-          const ld = left.row.bookingDate?.getTime?.() ?? 0;
-          const rd = right.row.bookingDate?.getTime?.() ?? 0;
-          if (ld !== rd) return (ld - rd) * dateDir;
-        }
-        return Number(left.row.id) - Number(right.row.id);
-      });
-      mapped = enriched.map((item) => item.mapped);
-    } else {
-      mapped = rows.map((row) => this.mapManageBookingRow(row, owners));
-    }
-
-    if (!reservedByUserIds.length && reservedByLabels.length) {
-      const set = new Set(reservedByLabels);
-      mapped = mapped.filter((item) => set.has(String(item.reservedBy || '')));
-    }
-    if (!submitterUserIds.length && submitterLabels.length) {
-      const set = new Set(submitterLabels);
-      mapped = mapped.filter((item) => set.has(String(item.submitter || '')));
-    }
-
-    const finalTotal = needsPostFilter
-      ? mapped.length
-      : await this.prisma.evBookings.count({ where });
-    const items = needsFullScan
-      ? wantAll
-        ? mapped
-        : mapped.slice((page - 1) * pageSize, page * pageSize)
-      : mapped;
+    const mapped = rows.map((row) => this.mapManageBookingRow(row, owners));
+    const finalTotal = labelFilterEmpty
+      ? 0
+      : wantAll
+        ? mapped.length
+        : await this.prisma.evBookings.count({ where });
+    const items = mapped;
 
     let filterOptions:
       | {
@@ -1125,45 +1249,7 @@ export class EvManagementService {
           ? optionAnd[0]
           : { AND: optionAnd }
         : {};
-      const optionRows = await this.prisma.evBookings.findMany({
-        where: optionWhereSafe,
-        include,
-        take: 5000,
-      });
-      const optionOwners = await this.resolveBookingOwners(optionRows);
-      const optionMapped = optionRows.map((row) =>
-        this.mapManageBookingRow(row, optionOwners),
-      );
-      const reservedByMap = new Map<string, string>();
-      const submitterMap = new Map<string, string>();
-      for (const b of optionMapped) {
-        const rid = String(b.reservedByUserId || b.employeeId || '').trim();
-        const rlabel = String(b.reservedBy || '').trim();
-        if (rid && rlabel) reservedByMap.set(rid, rlabel);
-        const sid = String(b.submitterUserId || '').trim();
-        const slabel = String(b.submitter || '').trim();
-        if (sid && slabel) submitterMap.set(sid, slabel);
-      }
-      filterOptions = {
-        licensePlates: [
-          ...new Set(
-            optionMapped.map((b) => String(b.licensePlate || '')).filter(Boolean),
-          ),
-        ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
-        spaces: [
-          ...new Set(optionMapped.map((b) => String(b.space || '')).filter(Boolean)),
-        ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
-        reservedBy: [...reservedByMap.entries()]
-          .map(([value, label]) => ({ value, label }))
-          .sort((a, b) =>
-            a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
-          ),
-        submitters: [...submitterMap.entries()]
-          .map(([value, label]) => ({ value, label }))
-          .sort((a, b) =>
-            a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
-          ),
-      };
+      filterOptions = await this.buildEvManageFilterOptions(optionWhereSafe);
     }
 
     return {

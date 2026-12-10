@@ -182,19 +182,21 @@ export const getAdminPendingCounts = () => {
 }
 
 // 会议审批
-export const getPendingBookings = (params) => {
+export const getPendingBookings = (params, config = {}) => {
   return request({
     url: '/admin/bookings/pending',
     method: 'get',
-    params
+    params,
+    ...config
   })
 }
 
-export const getExpiredBookings = (params) => {
+export const getExpiredBookings = (params, config = {}) => {
   return request({
     url: '/admin/bookings/pending-expired',
     method: 'get',
-    params
+    params,
+    ...config
   })
 }
 
@@ -214,11 +216,12 @@ export const rejectBooking = (id, data) => {
   })
 }
 
-export const getApprovedBookings = (params) => {
+export const getApprovedBookings = (params, config = {}) => {
   return request({
     url: '/admin/bookings/approved',
     method: 'get',
-    params
+    params,
+    ...config
   })
 }
 

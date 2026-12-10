@@ -687,6 +687,7 @@ import {
   getApprovedBookings,
   approveBooking,
 } from '@/api/admin'
+import { SILENT_ERROR } from '@/utils/requestOptions'
 import { notifyAdminPendingUpdated } from '@/utils/adminPendingSync'
 import { formatTeaServiceDisplay, stripTeaServiceSpecialSuffix } from '@/utils/venueTeaService'
 import {
@@ -819,6 +820,18 @@ function applyFilterOptions(tableKey, filterOptions) {
   }
 }
 
+const tableLoadSeq = { pending: 0, expired: 0, approved: 0 }
+const tableLoadAbort = { pending: null, expired: null, approved: null }
+const filterOptionsLoaded = { pending: false, expired: false, approved: false }
+
+function isAbortError (error) {
+  return (
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
 async function loadTable(tableKey, { includeOptions = false } = {}) {
   const loadingRef =
     tableKey === 'pending'
@@ -833,9 +846,19 @@ async function loadTable(tableKey, { includeOptions = false } = {}) {
         ? getExpiredBookings
         : getApprovedBookings
 
+  const wantOptions = includeOptions || !filterOptionsLoaded[tableKey]
+  const seq = ++tableLoadSeq[tableKey]
+  tableLoadAbort[tableKey]?.abort()
+  const controller = new AbortController()
+  tableLoadAbort[tableKey] = controller
+
   loadingRef.value = true
   try {
-    const payload = await fetcher(buildListParams(tableKey, { includeOptions }))
+    const payload = await fetcher(
+      buildListParams(tableKey, { includeOptions: wantOptions }),
+      { ...SILENT_ERROR, signal: controller.signal }
+    )
+    if (seq !== tableLoadSeq[tableKey]) return
     const { items, total, filterOptions } = normalizeListResponse(payload)
     if (tableKey === 'pending') {
       pendingList.value = items
@@ -847,16 +870,22 @@ async function loadTable(tableKey, { includeOptions = false } = {}) {
       approvedList.value = items
       approvedTotal.value = total
     }
-    applyFilterOptions(tableKey, filterOptions)
+    if (filterOptions) {
+      applyFilterOptions(tableKey, filterOptions)
+      filterOptionsLoaded[tableKey] = true
+    }
   } catch (error) {
+    if (seq !== tableLoadSeq[tableKey] || controller.signal.aborted || isAbortError(error)) return
     console.error(`Failed to load ${tableKey} meeting approval list:`, error)
     showNotice('Failed to load meeting approval data', 'Error')
   } finally {
-    loadingRef.value = false
+    if (seq === tableLoadSeq[tableKey]) {
+      loadingRef.value = false
+    }
   }
 }
 
-async function loadMeetingApprovalLists({ includeOptions = true } = {}) {
+async function loadMeetingApprovalLists({ includeOptions = false } = {}) {
   await Promise.all([
     loadTable('pending', { includeOptions }),
     loadTable('expired', { includeOptions }),
@@ -868,8 +897,21 @@ function scheduleSearchReload(tableKey) {
   if (searchReloadTimer) clearTimeout(searchReloadTimer)
   searchReloadTimer = setTimeout(() => {
     resetTablePage(tableKey)
-    loadTable(tableKey, { includeOptions: true }).catch((e) => console.error(e))
+    loadTable(tableKey, { includeOptions: false }).catch((e) => {
+      if (!isAbortError(e)) console.error(e)
+    })
   }, 300)
+}
+
+let dateRangeReloadTimer = null
+function scheduleDateRangeReload () {
+  if (dateRangeReloadTimer) clearTimeout(dateRangeReloadTimer)
+  dateRangeReloadTimer = setTimeout(() => {
+    // 日期筛选变更：刷新列表，选项已缓存则不再带 includeOptions
+    loadMeetingApprovalLists({ includeOptions: false }).catch((e) => {
+      if (!isAbortError(e)) console.error(e)
+    })
+  }, 250)
 }
 
 const showDateFilter = ref(false)
@@ -1144,7 +1186,7 @@ watch(dateRange, () => {
   pendingCurrentPage.value = 1
   expiredCurrentPage.value = 1
   approvedCurrentPage.value = 1
-  loadMeetingApprovalLists({ includeOptions: true }).catch((e) => console.error(e))
+  scheduleDateRangeReload()
 })
 
 watch(
@@ -1176,7 +1218,10 @@ let handleBookingModalMq = null
 watch(
   () => adminStore.pendingBookingsListRevision,
   () => {
-    loadMeetingApprovalLists({ includeOptions: true }).catch((e) => console.error(e))
+    // 审批变更后刷新；选项已在则不必每次重扫
+    loadMeetingApprovalLists({ includeOptions: false }).catch((e) => {
+      if (!isAbortError(e)) console.error(e)
+    })
   }
 )
 
@@ -1192,6 +1237,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (searchReloadTimer) clearTimeout(searchReloadTimer)
+  if (dateRangeReloadTimer) clearTimeout(dateRangeReloadTimer)
+  for (const key of Object.keys(tableLoadAbort)) {
+    tableLoadAbort[key]?.abort()
+  }
   if (handleBookingModalMq) {
     handleBookingModalMq.removeEventListener('change', updateHandleBookingModalMaxHeight)
   }

@@ -38,7 +38,14 @@
       <div class="toolbar toolbar-layout mb-1 flex items-center justify-between gap-3">
         <div class="toolbar-left toolbar-left-group flex items-center gap-2">
           <!-- Previous period -->
-          <button class="nav-btn" @click="goToPreviousPeriod">
+          <button
+            class="nav-btn"
+            type="button"
+            :class="{ 'is-busy': calendarLoading }"
+            @mouseenter="prefetchNeighborPeriod(-1)"
+            @focus="prefetchNeighborPeriod(-1)"
+            @click="goToPreviousPeriod"
+          >
             <span class="nav-arrow">&larr;</span>
             <span class="label-long">Prev {{ currentView === 'month' ? 'Month' : currentView === 'week' ? 'Week' : 'Day' }}</span>
             <span class="label-short">Prev</span>
@@ -110,7 +117,7 @@
         <div class="toolbar-center flex items-center gap-2 relative">
           <div class="date-display-wrapper">
             <h3
-              class="text-lg font-semibold text-gray-800 cursor-pointer hover:text-[#00723a] transition-colors"
+              class="date-range-title text-lg font-semibold text-gray-800 cursor-pointer hover:text-[#00723a]"
               @click="toggleDatePicker"
             >
               {{ dateRangeDisplay }}
@@ -184,7 +191,14 @@
           </div>
 
           <!-- Next period -->
-          <button class="nav-btn" @click="goToNextPeriod">
+          <button
+            class="nav-btn"
+            type="button"
+            :class="{ 'is-busy': calendarLoading }"
+            @mouseenter="prefetchNeighborPeriod(1)"
+            @focus="prefetchNeighborPeriod(1)"
+            @click="goToNextPeriod"
+          >
             <span class="label-long">Next {{ currentView === 'month' ? 'Month' : currentView === 'week' ? 'Week' : 'Day' }}</span>
             <span class="label-short">Next</span>
             <span class="nav-arrow">&rarr;</span>
@@ -192,20 +206,38 @@
         </div>
       </div>
       <!-- Calendar content area -->
-      <div class="calendar-container flex-1 overflow-hidden relative">
-        <div v-if="calendarLoading" class="calendar-loading-mask">
-          <span>Loading bookings...</span>
+      <div
+        class="calendar-container flex-1 overflow-hidden relative"
+        :class="{ 'is-loading': calendarLoading || !roomFilterPersistenceReady }"
+      >
+        <div
+          v-if="calendarLoading || !roomFilterPersistenceReady"
+          class="calendar-loading-bar"
+          aria-hidden="true"
+        />
+        <div
+          v-if="calendarLoading || !roomFilterPersistenceReady"
+          class="calendar-loading-mask"
+          aria-live="polite"
+          aria-label="Loading"
+        >
+          <div class="calendar-loading-panel">
+            <span class="calendar-loading-spinner" aria-hidden="true" />
+            <span>Loading…</span>
+          </div>
         </div>
         <!-- Month view -->
         <div v-if="currentView === 'month'" class="month-view flex-1 min-h-0 flex flex-col relative">
-          <VenueCalendarMonth
-            :current-date="currentDate"
-            :bookings="calendarBookings"
-            :selected-rooms="selectedRoomsList"
-            :public-holidays-by-date="holidaysByDate"
-            @day-click="selectDay"
-          />
-          <div v-if="selectedRoomsList.length === 0" class="empty-state-fixed">
+          <div class="month-pane flex-1 min-h-0 flex flex-col">
+            <VenueCalendarMonth
+              :current-date="currentDate"
+              :bookings="calendarBookings"
+              :selected-rooms="selectedRoomsList"
+              :public-holidays-by-date="holidaysByDate"
+              @day-click="selectDay"
+            />
+          </div>
+          <div v-if="roomFilterPersistenceReady && selectedRoomsList.length === 0" class="empty-state-fixed">
             <p class="empty-text">Please select at least one room from Room Filter</p>
           </div>
         </div>
@@ -221,7 +253,7 @@
             @time-slot-click="openBookingDialog"
             @booking-click="handleBookingClick"
           />
-          <div v-if="selectedRoomsList.length === 0" class="empty-state-fixed">
+          <div v-if="roomFilterPersistenceReady && selectedRoomsList.length === 0" class="empty-state-fixed">
             <p class="empty-text">Please select at least one room from Room Filter</p>
           </div>
         </div>
@@ -238,7 +270,7 @@
           />
 
           <!-- Empty state -->
-          <div v-if="selectedRoomsList.length === 0" class="empty-state-fixed">
+          <div v-if="roomFilterPersistenceReady && selectedRoomsList.length === 0" class="empty-state-fixed">
             <p class="empty-text">Please select at least one room from Room Filter</p>
           </div>
           <div v-else-if="selectedRoomsList.length === 1 && filteredDayBookings.filter(b => b.roomName === selectedRoomsList[0].name).length === 0" class="empty-state-fixed">
@@ -373,6 +405,7 @@ import { useUserStore } from '@/stores/user'
 import { storeToRefs } from 'pinia'
 import {
   fetchCalendarBookingsByView,
+  getAvailableRooms,
   createVenueBooking,
   updateVenueBooking,
   deleteVenueBooking
@@ -401,6 +434,13 @@ import {
   loadImportantNoteTipExpanded,
   saveImportantNoteTipExpanded
 } from '@/utils/importantNoteTip'
+import {
+  getCachedOrFetch,
+  getCachedValue,
+  setCachedValue,
+  invalidateCachedPrefix
+} from '@/utils/apiCache'
+import { SILENT_ERROR } from '@/utils/requestOptions'
 
 const route = useRoute()
 const userStore = useUserStore()
@@ -519,6 +559,39 @@ function applyVenueListToRoomFilters () {
     }))
 }
 
+function captureSelectedRoomIds () {
+  return allRooms.value.filter((room) => room.selected).map((room) => String(room.id))
+}
+
+/** 填充 Room Filter；可恢复 session/路由勾选，或保留当前勾选（重载 venues+blocks 时） */
+function populateRoomFiltersFromVenues (list, options = {}) {
+  const { filterState = null, preserveSelectedIds = null } = options
+  venueList.value = Array.isArray(list) ? list.filter(isActiveVenue) : []
+  applyVenueListToRoomFilters()
+
+  if (filterState?.bookNowRoomType) {
+    roomType.value = filterState.bookNowRoomType
+    applyRoomTypeRouteFilter()
+    saveVenueCalendarRoomFilter(allRooms.value)
+    roomFilterRestoredFromStorage.value = true
+    return
+  }
+  if (filterState?.selectedIds) {
+    applyVenueCalendarRoomFilter(allRooms.value, filterState.selectedIds)
+    roomFilterRestoredFromStorage.value = true
+    return
+  }
+  if (route.query.roomType === 'conference' || route.query.roomType === 'other') {
+    applyRoomTypeRouteFilter()
+    saveVenueCalendarRoomFilter(allRooms.value)
+    roomFilterRestoredFromStorage.value = true
+    return
+  }
+  if (Array.isArray(preserveSelectedIds)) {
+    applyVenueCalendarRoomFilter(allRooms.value, preserveSelectedIds)
+  }
+}
+
 function formatRoomCapacity(value) {
   const n = Number(value)
   if (!Number.isFinite(n) || n <= 0) return ''
@@ -562,31 +635,168 @@ function syncSelectedRoomsWithBookings (bookingList) {
   }
 }
 
-/** 防止日↔周快速切换时旧请求覆盖新结果 */
+/** 防止日↔周快速切换时旧请求覆盖新结果；并 abort 进行中的请求避免超时误报网络错误 */
 let fetchBookingsSeq = 0
+let fetchBookingsAbort = null
+/** 首屏 loadCalendarData 完成前，忽略 watch 触发的重复拉取 */
+let bookingsWatchReady = false
+const BOOKINGS_CACHE_PREFIX = 'venue-cal-bookings:'
+const BOOKINGS_CACHE_TTL_MS = 90 * 1000
+const WINDOW_CACHE_TTL_MS = 5 * 60 * 1000
+const VENUES_CACHE_TTL_MS = 60 * 1000
+const ROOMS_CACHE_TTL_MS = 5 * 60 * 1000
+
+function isAbortError (error) {
+  return (
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
+function formatLocalYmd (date) {
+  const d = date instanceof Date ? date : new Date(date)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function bookingsCacheKey (view, date) {
+  const d = date instanceof Date ? date : new Date(date)
+  if (view === 'month') {
+    return `${BOOKINGS_CACHE_PREFIX}month-lite:${d.getFullYear()}-${d.getMonth() + 1}`
+  }
+  if (view === 'week') {
+    const weekStart = new Date(d)
+    weekStart.setDate(weekStart.getDate() - weekStart.getDay())
+    return `${BOOKINGS_CACHE_PREFIX}week-lite:${formatLocalYmd(weekStart)}`
+  }
+  return `${BOOKINGS_CACHE_PREFIX}day:${formatLocalYmd(d)}`
+}
+
+function mapBookingList (list) {
+  return (list || []).map((booking) => ({
+    ...booking,
+    color: booking.color || getRoomColor(booking.roomName)
+  }))
+}
+
+function invalidateLocalBookingsCache () {
+  invalidateCachedPrefix(BOOKINGS_CACHE_PREFIX)
+}
+
+/** 预取相邻月/周，切换时尽量命中本地缓存 */
+function prefetchAdjacentPeriods (anchorDate) {
+  const view = currentView.value
+  if (view !== 'month' && view !== 'week') return
+  const anchors =
+    view === 'month'
+      ? [
+          new Date(anchorDate.getFullYear(), anchorDate.getMonth() - 1, 1),
+          new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 1)
+        ]
+      : [
+          new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate() - 7),
+          new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate() + 7)
+        ]
+  for (const d of anchors) {
+    const key = bookingsCacheKey(view, d)
+    if (getCachedValue(key)) continue
+    void fetchCalendarBookingsByView({
+      view,
+      currentDate: d,
+      lite: true,
+      ...SILENT_ERROR
+    })
+      .then((res) => {
+        setCachedValue(key, mapBookingList(unwrapCalendarBookings(res)), BOOKINGS_CACHE_TTL_MS)
+      })
+      .catch(() => {})
+  }
+}
+
+/** 首屏结算后再预取，避免与当前月抢带宽 */
+let prefetchIdleHandle = null
+function schedulePrefetchAdjacentPeriods (anchorDate) {
+  const view = currentView.value
+  if (view !== 'month' && view !== 'week') return
+  const capturedView = view
+  const capturedAnchor = new Date(anchorDate)
+  if (prefetchIdleHandle != null) {
+    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(prefetchIdleHandle)
+    else clearTimeout(prefetchIdleHandle)
+    prefetchIdleHandle = null
+  }
+  const run = () => {
+    prefetchIdleHandle = null
+    if (currentView.value !== capturedView) return
+    prefetchAdjacentPeriods(capturedAnchor)
+  }
+  if (typeof requestIdleCallback === 'function') {
+    prefetchIdleHandle = requestIdleCallback(run, { timeout: 2500 })
+  } else {
+    prefetchIdleHandle = setTimeout(run, 800)
+  }
+}
 
 async function fetchBookings (options = {}) {
-  const { syncRoomFilter = false } = options
+  const { syncRoomFilter = false, forceNetwork = false } = options
   const seq = ++fetchBookingsSeq
+  fetchBookingsAbort?.abort()
+  const controller = new AbortController()
+  fetchBookingsAbort = controller
   const view = currentView.value
   const date = currentDate.value
+  const cacheKey = bookingsCacheKey(view, date)
+
+  // 有本地缓存则先上屏，再后台刷新（体感更快）
+  if (!forceNetwork) {
+    const cached = getCachedValue(cacheKey)
+    if (cached) {
+      bookings.value = cached
+      calendarLoading.value = false
+      if (syncRoomFilter) syncSelectedRoomsWithBookings(bookings.value)
+      void (async () => {
+        try {
+          const res = await fetchCalendarBookingsByView({
+            view,
+            currentDate: date,
+            signal: controller.signal
+          })
+          if (seq !== fetchBookingsSeq) return
+          const mapped = mapBookingList(unwrapCalendarBookings(res))
+          setCachedValue(cacheKey, mapped, BOOKINGS_CACHE_TTL_MS)
+          bookings.value = mapped
+          if (syncRoomFilter) syncSelectedRoomsWithBookings(bookings.value)
+          schedulePrefetchAdjacentPeriods(date)
+        } catch (error) {
+          if (controller.signal.aborted || isAbortError(error) || seq !== fetchBookingsSeq) return
+          console.error('Failed to refresh calendar bookings:', error)
+        }
+      })()
+      schedulePrefetchAdjacentPeriods(date)
+      return
+    }
+  }
+
   calendarLoading.value = true
   try {
     const res = await fetchCalendarBookingsByView({
       view,
-      currentDate: date
+      currentDate: date,
+      signal: controller.signal
     })
     if (seq !== fetchBookingsSeq) return
-    const list = unwrapCalendarBookings(res)
-    bookings.value = list.map(booking => ({
-      ...booking,
-      color: booking.color || getRoomColor(booking.roomName)
-    }))
+    const mapped = mapBookingList(unwrapCalendarBookings(res))
+    setCachedValue(cacheKey, mapped, BOOKINGS_CACHE_TTL_MS)
+    bookings.value = mapped
     if (syncRoomFilter) {
       syncSelectedRoomsWithBookings(bookings.value)
     }
+    schedulePrefetchAdjacentPeriods(date)
   } catch (error) {
-    if (seq !== fetchBookingsSeq) return
+    if (seq !== fetchBookingsSeq || controller.signal.aborted || isAbortError(error)) return
     console.error('Failed to fetch calendar bookings:', error)
     showNotice('Failed to load bookings', 'Error')
   } finally {
@@ -822,6 +1032,53 @@ function getWeekStart(date) {
   return d
 }
 
+/** 悬停预取相邻周期，点击时更容易秒开 */
+function prefetchNeighborPeriod (offset) {
+  const view = currentView.value
+  if (view !== 'month' && view !== 'week') return
+  const d = new Date(currentDate.value)
+  if (view === 'month') {
+    d.setMonth(d.getMonth() + offset)
+  } else {
+    d.setDate(d.getDate() + offset * 7)
+  }
+  if (!isDateInVenueWindow(d)) return
+  const key = bookingsCacheKey(view, d)
+  if (getCachedValue(key)) return
+  void fetchCalendarBookingsByView({
+    view,
+    currentDate: d,
+    lite: true,
+    ...SILENT_ERROR
+  })
+    .then((res) => {
+      setCachedValue(key, mapBookingList(unwrapCalendarBookings(res)), BOOKINGS_CACHE_TTL_MS)
+    })
+    .catch(() => {})
+}
+
+/**
+ * 切日/周/月：标题立刻更新；有缓存马上填事件，无缓存显示 loading 并清空旧事件，避免像卡住
+ */
+function applyCalendarNavigation (nextDate) {
+  if (!isDateInVenueWindow(nextDate)) {
+    showNotice('Date is outside the venue booking date range', 'Warning')
+    return false
+  }
+  const view = currentView.value
+  const cacheKey = bookingsCacheKey(view, nextDate)
+  const cached = getCachedValue(cacheKey)
+  currentDate.value = nextDate
+  if (cached) {
+    bookings.value = mapBookingList(cached)
+    calendarLoading.value = false
+  } else {
+    calendarLoading.value = true
+    bookings.value = []
+  }
+  return true
+}
+
 // Navigate to previous period
 function goToPreviousPeriod() {
   const date = new Date(currentDate.value)
@@ -832,11 +1089,7 @@ function goToPreviousPeriod() {
   } else {
     date.setDate(date.getDate() - 1)
   }
-  if (!isDateInVenueWindow(date)) {
-    showNotice('Date is outside the venue booking date range', 'Warning')
-    return
-  }
-  currentDate.value = date
+  applyCalendarNavigation(date)
 }
 
 // Navigate to next period
@@ -849,22 +1102,18 @@ function goToNextPeriod() {
   } else {
     date.setDate(date.getDate() + 1)
   }
-  if (!isDateInVenueWindow(date)) {
-    showNotice('Date is outside the venue booking date range', 'Warning')
-    return
-  }
-  currentDate.value = date
+  applyCalendarNavigation(date)
 }
 
 // Jump to today
 function goToToday() {
   const today = new Date()
   if (!isDateInVenueWindow(today)) {
-    currentDate.value = new Date(venueWindowRange.value.start)
+    applyCalendarNavigation(new Date(venueWindowRange.value.start))
     showNotice('Today is outside the venue booking date range', 'Warning')
     return
   }
-  currentDate.value = today
+  applyCalendarNavigation(today)
 }
 
 // Toggle date picker popup
@@ -1122,7 +1371,8 @@ async function handleBookingConfirm (bookingData) {
     try {
       await updateVenueBooking(existingId, { remark: bookingData.remark ?? '' })
       showNotice('Booking updated successfully!', 'Success')
-      await fetchBookings()
+      invalidateLocalBookingsCache()
+      await fetchBookings({ forceNetwork: true })
       closeBookingDialog()
     } catch (error) {
       console.error('Failed to save booking:', error)
@@ -1157,7 +1407,8 @@ async function handleBookingConfirm (bookingData) {
       showNotice('Booking submitted and approved', 'Success')
       await userStore.refreshSessionUser()
     }
-    await fetchBookings()
+    invalidateLocalBookingsCache()
+    await fetchBookings({ forceNetwork: true })
     closeBookingDialog()
   } catch (error) {
     console.error('Failed to save booking:', error)
@@ -1178,8 +1429,9 @@ function handleDeleteBooking (bookingId) {
     .then(async () => {
       try {
         await deleteVenueBooking(String(bookingId))
+        invalidateLocalBookingsCache()
         await Promise.all([
-          fetchBookings(),
+          fetchBookings({ forceNetwork: true }),
           userStore.refreshSessionUser()
         ])
         detailDialogVisible.value = false
@@ -1212,46 +1464,80 @@ function applyRoomTypeRouteFilter () {
 
 async function loadCalendarData () {
   try {
-    const [venues, window] = await Promise.all([
-      getVenueManagementVenues(),
-      getVenueBookingWindow()
-    ])
-    venueList.value = Array.isArray(venues) ? venues.filter(isActiveVenue) : []
+    roomFilterRestoredFromStorage.value = false
+    const filterState = loadVenueCalendarRoomFilterState()
+
+    // 先拉轻量 rooms（+ window），避免与月视图大查询争连接/DB 导致「Loading…」假慢
+    const windowPromise = getCachedOrFetch(
+      'venue-booking-window',
+      WINDOW_CACHE_TTL_MS,
+      () => getVenueBookingWindow()
+    )
+    const roomsPromise = getCachedOrFetch(
+      'venue-calendar-rooms',
+      ROOMS_CACHE_TTL_MS,
+      () => getAvailableRooms()
+    )
+
+    try {
+      const rooms = await roomsPromise
+      populateRoomFiltersFromVenues(rooms, { filterState })
+    } catch (error) {
+      console.error('Failed to load calendar rooms:', error)
+    } finally {
+      roomFilterPersistenceReady.value = true
+    }
+
+    const window = await windowPromise
     if (window?.currentStartDate) {
       venueBookingWindow.value = window
     }
-    if (window?.currentStartDate && window?.currentEndDate) {
-      await loadHolidays(window.currentStartDate, window.currentEndDate)
+    if (!isDateInVenueWindow(currentDate.value) && window?.currentStartDate) {
+      currentDate.value = new Date(`${window.currentStartDate}T00:00:00`)
     }
-    applyVenueListToRoomFilters()
-    loadBlockRecordsFromVenues()
-    roomFilterRestoredFromStorage.value = false
-    const filterState = loadVenueCalendarRoomFilterState()
-    if (filterState?.bookNowRoomType) {
-      // 在 Book Now 页面上 Book Now 按钮被点击时，存储的 roomType 值
-      roomType.value = filterState.bookNowRoomType
-      applyRoomTypeRouteFilter()
-      saveVenueCalendarRoomFilter(allRooms.value)
-      roomFilterRestoredFromStorage.value = true
-    } else if (filterState?.selectedIds) {
-      applyVenueCalendarRoomFilter(allRooms.value, filterState.selectedIds)
-      roomFilterRestoredFromStorage.value = true
-    } else if (route.query.roomType === 'conference' || route.query.roomType === 'other') {
-      applyRoomTypeRouteFilter()
-      saveVenueCalendarRoomFilter(allRooms.value)
-      roomFilterRestoredFromStorage.value = true
+
+    const holidaysPromise =
+      window?.currentStartDate && window?.currentEndDate
+        ? loadHolidays(window.currentStartDate, window.currentEndDate)
+        : Promise.resolve()
+
+    const venuesParams =
+      window?.currentStartDate && window?.currentEndDate
+        ? {
+            params: {
+              blocksFrom: window.currentStartDate,
+              blocksTo: window.currentEndDate
+            }
+          }
+        : {}
+    const venuesCacheKey = `venue-mgmt-venues:${window?.currentStartDate || ''}:${window?.currentEndDate || ''}`
+
+    // blocks 后台补齐，不挡首屏
+    void getCachedOrFetch(venuesCacheKey, VENUES_CACHE_TTL_MS, () =>
+      getVenueManagementVenues(venuesParams)
+    )
+      .then((venues) => {
+        const preserveSelectedIds = captureSelectedRoomIds()
+        populateRoomFiltersFromVenues(venues, { preserveSelectedIds })
+        loadBlockRecordsFromVenues()
+      })
+      .catch((error) => {
+        console.error('Failed to load venue blocks:', error)
+      })
+
+    // 房间就绪后再拉预订，避免大查询挤占 rooms
+    const bookingsPromise = fetchBookings({ syncRoomFilter: false })
+    await Promise.all([holidaysPromise, bookingsPromise])
+    if (!roomFilterRestoredFromStorage.value) {
+      syncSelectedRoomsWithBookings(bookings.value)
     }
-    if (!isDateInVenueWindow(currentDate.value)) {
-      currentDate.value = new Date(`${venueBookingWindow.value.currentStartDate}T00:00:00`)
-    }
-    // 仅首屏在无持久化筛选时按预订补勾；之后锁定，避免切视图冲掉用户筛选
-    await fetchBookings({ syncRoomFilter: !roomFilterRestoredFromStorage.value })
     roomFilterRestoredFromStorage.value = true
   } catch (error) {
     console.error('Failed to load calendar data:', error)
     showNotice('Failed to load calendar data', 'Error')
   } finally {
     roomFilterPersistenceReady.value = true
+    bookingsWatchReady = true
   }
 }
 
@@ -1260,6 +1546,7 @@ watch(currentView, (view) => {
 })
 
 watch([currentDate, currentView], () => {
+  if (!bookingsWatchReady) return
   fetchBookings()
 })
 
@@ -1294,6 +1581,12 @@ onMounted(() => {
 
 // Cleanup listeners on unmount
 onUnmounted(() => {
+  fetchBookingsAbort?.abort()
+  if (prefetchIdleHandle != null) {
+    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(prefetchIdleHandle)
+    else clearTimeout(prefetchIdleHandle)
+    prefetchIdleHandle = null
+  }
   document.removeEventListener('click', handleClickOutside)
   document.removeEventListener('click', handleRoomFilterClickOutside)
   if (blockDialogMq) {
@@ -1487,17 +1780,105 @@ onUnmounted(() => {
   transition: box-shadow 0.3s ease;
 }
 
+.calendar-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 31;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 12px 12px 0 0;
+  background: rgba(0, 114, 58, 0.08);
+  pointer-events: none;
+}
+
+.calendar-loading-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, #00723a, #f97316, transparent);
+  animation: calendar-loading-slide 0.9s ease-in-out infinite;
+}
+
+@keyframes calendar-loading-slide {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
 .calendar-loading-mask {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.72);
-  font-size: 0.875rem;
-  color: #374151;
+  background: rgba(255, 255, 255, 0.45);
+  pointer-events: none;
   border-radius: 12px;
+}
+
+.calendar-loading-panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.7rem 1.05rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(0, 114, 58, 0.16);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.calendar-loading-spinner {
+  width: 0.95rem;
+  height: 0.95rem;
+  border: 2px solid rgba(0, 114, 58, 0.2);
+  border-top-color: #00723a;
+  border-radius: 50%;
+  animation: calendar-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes calendar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.calendar-container.is-loading .month-pane,
+.calendar-container.is-loading .week-view,
+.calendar-container.is-loading .day-view {
+  opacity: 0.55;
+  transition: opacity 0.18s ease;
+  filter: saturate(0.85);
+}
+
+.calendar-container:not(.is-loading) .month-pane,
+.calendar-container:not(.is-loading) .week-view,
+.calendar-container:not(.is-loading) .day-view {
+  opacity: 1;
+  filter: none;
+  transition: opacity 0.22s ease;
+}
+
+.month-pane {
+  width: 100%;
+  min-height: 0;
+}
+
+.date-range-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.75rem;
 }
 
 .calendar-container:hover {
@@ -1664,10 +2045,19 @@ onUnmounted(() => {
   letter-spacing: 0.3px;
 }
 
-.nav-btn:hover {
+.nav-btn:hover:not(:disabled) {
   background: linear-gradient(135deg, #ea580c 0%, #dc2626 100%);
   box-shadow: 0 4px 12px rgba(249, 115, 22, 0.35);
   transform: translateY(-1px);
+}
+
+.nav-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+  box-shadow: 0 1px 3px rgba(249, 115, 22, 0.3);
+}
+
+.nav-btn.is-busy {
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.28);
 }
 
 .nav-arrow {

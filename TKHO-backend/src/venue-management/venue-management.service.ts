@@ -633,72 +633,43 @@ export class VenueManagementService {
 
 
 
-  async listVenues() {
+  async listVenues(options?: { blocksFrom?: string; blocksTo?: string }) {
+    const blocksFrom = String(options?.blocksFrom ?? '').trim();
+    const blocksTo = String(options?.blocksTo ?? '').trim();
+    const hasBlockRange =
+      /^\d{4}-\d{2}-\d{2}$/.test(blocksFrom) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(blocksTo);
 
+    // 日历页可传预订窗口，只带窗口内 block，避免历史封禁记录拖慢首屏
+    const blockWhere = hasBlockRange
+      ? {
+          start_at: { lte: new Date(`${blocksTo}T23:59:59.999Z`) },
+          end_at: { gte: new Date(`${blocksFrom}T00:00:00.000Z`) },
+        }
+      : undefined;
 
     const venues = await this.prisma.venues.findMany({
-
-
       orderBy: { id: 'asc' },
-
-
       include: {
-
-
         venue_blocks: {
-
-
+          ...(blockWhere ? { where: blockWhere } : {}),
           orderBy: { created_at: 'desc' },
-
-
         },
-
-
       },
-
-
     });
 
-
-
-
-
     return venues.map((venue) =>
-
-
       this.mapVenue(
-
-
         venue,
-
-
         venue.venue_blocks.map((b) => ({
-
-
           id: b.id,
-
-
           startAt: b.start_at.toISOString(),
-
-
           endAt: b.end_at.toISOString(),
-
-
           reason: b.reason,
-
-
           createdAt: b.created_at.toISOString(),
-
-
         })),
-
-
       ),
-
-
     );
-
-
   }
 
 
@@ -1906,6 +1877,160 @@ export class VenueManagementService {
 
 
 
+  private async resolveUserIdsFromDisplayLabels(
+    labels: string[],
+    withAffiliation: boolean,
+  ): Promise<bigint[]> {
+    const labelSet = new Set(
+      labels.map((label) => String(label || '').trim()).filter(Boolean),
+    );
+    if (!labelSet.size) return [];
+
+    const users = await this.prisma.user.findMany({
+      select: {
+        id: true,
+        ...userDisplayNameSelect,
+        rank: true,
+        department: { select: { department_name: true } },
+      },
+    });
+
+    const ids: bigint[] = [];
+    for (const user of users) {
+      const plain = formatUserDisplayName(user);
+      const affiliated = formatUserDisplayNameWithAffiliation({
+        firstName: user.firstName,
+        lastName: user.lastName,
+        rank: user.rank,
+        department: user.department?.department_name,
+      });
+      const candidates = withAffiliation
+        ? [affiliated, plain]
+        : [plain, affiliated];
+      if (candidates.some((label) => label && labelSet.has(label))) {
+        ids.push(user.id);
+      }
+    }
+    return ids;
+  }
+
+  private async findVenueManageBookingsByIdCursor(
+    where: Prisma.VenueBookingsWhereInput,
+    batchSize = 500,
+  ) {
+    const rows: ManageBookingRow[] = [];
+    let cursorId: bigint | undefined;
+    for (;;) {
+      const batch = await this.prisma.venueBookings.findMany({
+        where,
+        include: manageBookingRowInclude,
+        orderBy: { id: 'asc' },
+        take: batchSize,
+        ...(cursorId != null
+          ? { cursor: { id: cursorId }, skip: 1 }
+          : {}),
+      });
+      if (!batch.length) break;
+      rows.push(...batch);
+      cursorId = batch[batch.length - 1].id;
+      if (batch.length < batchSize) break;
+    }
+    return rows;
+  }
+
+  private async buildVenueManageFilterOptions(
+    optionWhere: Prisma.VenueBookingsWhereInput,
+  ) {
+    const labelCompare = (a: string, b: string) =>
+      a.localeCompare(b, undefined, { sensitivity: 'base' });
+
+    const [venueRows, reservedRows, submitterRows] = await Promise.all([
+      this.prisma.venueBookings.findMany({
+        where: optionWhere,
+        select: { venue: { select: { name: true } } },
+        distinct: ['venueId'],
+      }),
+      this.prisma.venueBookings.findMany({
+        where: {
+          AND: [optionWhere, { reservedByUserId: { not: null } }],
+        },
+        select: {
+          reservedByUserId: true,
+          reservedBy: {
+            select: {
+              id: true,
+              ...userDisplayNameSelect,
+              rank: true,
+              department: { select: { department_name: true } },
+            },
+          },
+        },
+        distinct: ['reservedByUserId'],
+      }),
+      this.prisma.venueBookings.findMany({
+        where: {
+          AND: [optionWhere, { submitterUserId: { not: null } }],
+        },
+        select: {
+          submitterUserId: true,
+          submitter: {
+            select: {
+              id: true,
+              ...userDisplayNameSelect,
+              rank: true,
+              department: { select: { department_name: true } },
+            },
+          },
+        },
+        distinct: ['submitterUserId'],
+      }),
+    ]);
+
+    const venues = [
+      ...new Set(
+        venueRows
+          .map((row) => String(row.venue?.name || '').trim())
+          .filter(Boolean),
+      ),
+    ].sort(labelCompare);
+
+    const reservedByMap = new Map<string, string>();
+    for (const row of reservedRows) {
+      const id = row.reservedByUserId ?? row.reservedBy?.id;
+      if (id == null) continue;
+      const label = formatUserDisplayNameWithAffiliation({
+        firstName: row.reservedBy?.firstName,
+        lastName: row.reservedBy?.lastName,
+        rank: row.reservedBy?.rank,
+        department: row.reservedBy?.department?.department_name,
+      });
+      if (label) reservedByMap.set(id.toString(), label);
+    }
+
+    const submitterMap = new Map<string, string>();
+    for (const row of submitterRows) {
+      const id = row.submitterUserId ?? row.submitter?.id;
+      if (id == null) continue;
+      const label = formatUserDisplayNameWithAffiliation({
+        firstName: row.submitter?.firstName,
+        lastName: row.submitter?.lastName,
+        rank: row.submitter?.rank,
+        department: row.submitter?.department?.department_name,
+      });
+      if (label) submitterMap.set(id.toString(), label);
+    }
+
+    return {
+      venues,
+      reservedBy: [...reservedByMap.entries()]
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => labelCompare(a.label, b.label)),
+      submitters: [...submitterMap.entries()]
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => labelCompare(a.label, b.label)),
+    };
+  }
+
   private mapManageBookingRow(row: ManageBookingRow) {
 
 
@@ -2254,21 +2379,34 @@ export class VenueManagementService {
     const parseIdCsv = (value?: string) =>
       parseCsv(value).filter((part) => /^\d+$/.test(part)).map((part) => BigInt(part));
 
-    const reservedByUserIds = parseIdCsv(query.reservedByUserIds);
+    let reservedByUserIds = parseIdCsv(query.reservedByUserIds);
+    let submitterUserIds = parseIdCsv(query.submitterUserIds);
+
+    // Legacy label filters → resolve to user ids in SQL（展示名含逗号时不可靠；优先用 *UserIds）
+    const reservedByLabels = parseCsv(query.reservedBy);
+    const submitterLabels = parseCsv(query.submitters);
+    let labelFilterEmpty = false;
+    if (!reservedByUserIds.length && reservedByLabels.length) {
+      reservedByUserIds = await this.resolveUserIdsFromDisplayLabels(
+        reservedByLabels,
+        true,
+      );
+      if (!reservedByUserIds.length) labelFilterEmpty = true;
+    }
+    if (!submitterUserIds.length && submitterLabels.length) {
+      submitterUserIds = await this.resolveUserIdsFromDisplayLabels(
+        submitterLabels,
+        true,
+      );
+      if (!submitterUserIds.length) labelFilterEmpty = true;
+    }
+
     if (reservedByUserIds.length) {
       and.push({ reservedByUserId: { in: reservedByUserIds } });
     }
-    const submitterUserIds = parseIdCsv(query.submitterUserIds);
     if (submitterUserIds.length) {
       and.push({ submitterUserId: { in: submitterUserIds } });
     }
-
-    // Legacy label filters（展示名含逗号时不可靠；优先用 *UserIds）
-    const reservedByLabels = parseCsv(query.reservedBy);
-    const submitterLabels = parseCsv(query.submitters);
-    const needsPostFilter =
-      (!reservedByUserIds.length && reservedByLabels.length > 0) ||
-      (!submitterUserIds.length && submitterLabels.length > 0);
 
     const where: Prisma.VenueBookingsWhereInput = { AND: and };
 
@@ -2351,88 +2489,25 @@ export class VenueManagementService {
       ];
     }
 
-    const nameSort = sortBy === 'reservedBy' || sortBy === 'submitter';
-    const needsFullScan = needsPostFilter || wantAll || nameSort;
+    const rows = labelFilterEmpty
+      ? []
+      : wantAll
+        ? await this.findVenueManageBookingsByIdCursor(where)
+        : await this.prisma.venueBookings.findMany({
+            where,
+            include: manageBookingRowInclude,
+            orderBy,
+            skip: (page - 1) * pageSize,
+            take: pageSize,
+          });
 
-    const rows = await this.prisma.venueBookings.findMany({
-      where,
-      include: manageBookingRowInclude,
-      orderBy,
-      skip: needsFullScan ? 0 : (page - 1) * pageSize,
-      take: (needsFullScan ? 5000 : pageSize) as number,
-    });
-
-    const comparePersonLabel = (a: string, b: string) =>
-      String(a || '').localeCompare(String(b || ''), undefined, {
-        sensitivity: 'base',
-        numeric: true,
-      });
-
-    const compareDateTime = (
-      left: (typeof rows)[number],
-      right: (typeof rows)[number],
-      order: 'asc' | 'desc',
-    ) => {
-      const dir = order === 'asc' ? 1 : -1;
-      const ld = left.bookingDate?.getTime?.() ?? 0;
-      const rd = right.bookingDate?.getTime?.() ?? 0;
-      if (ld !== rd) return (ld - rd) * dir;
-      const lt = left.startTime?.getTime?.() ?? 0;
-      const rt = right.startTime?.getTime?.() ?? 0;
-      if (lt !== rt) return (lt - rt) * dir;
-      return 0;
-    };
-
-    let mapped: ReturnType<VenueManagementService['mapManageBookingRow']>[];
-    if (nameSort) {
-      const dir = sortOrder === 'asc' ? 1 : -1;
-      const key = sortBy === 'reservedBy' ? 'reservedBy' : 'submitter';
-      const secondaryDate =
-        effectiveSecondaryBy === 'dateTime' ||
-        effectiveSecondaryBy === 'date' ||
-        !effectiveSecondaryBy;
-      const enriched = rows.map((row) => ({
-        row,
-        mapped: this.mapManageBookingRow(row),
-      }));
-      enriched.sort((left, right) => {
-        const cmp = comparePersonLabel(
-          String((left.mapped as any)[key] || ''),
-          String((right.mapped as any)[key] || ''),
-        );
-        if (cmp !== 0) return cmp * dir;
-        if (secondaryDate) {
-          const dateCmp = compareDateTime(
-            left.row,
-            right.row,
-            effectiveSecondaryOrder,
-          );
-          if (dateCmp !== 0) return dateCmp;
-        }
-        return Number(left.row.id) - Number(right.row.id);
-      });
-      mapped = enriched.map((item) => item.mapped);
-    } else {
-      mapped = rows.map((row) => this.mapManageBookingRow(row));
-    }
-
-    if (!reservedByUserIds.length && reservedByLabels.length) {
-      const set = new Set(reservedByLabels);
-      mapped = mapped.filter((item) => set.has(String((item as any).reservedBy || '')));
-    }
-    if (!submitterUserIds.length && submitterLabels.length) {
-      const set = new Set(submitterLabels);
-      mapped = mapped.filter((item) => set.has(String((item as any).submitter || '')));
-    }
-
-    const finalTotal = needsPostFilter
-      ? mapped.length
-      : await this.prisma.venueBookings.count({ where });
-    const items = needsFullScan
-      ? wantAll
-        ? mapped
-        : mapped.slice((page - 1) * pageSize, page * pageSize)
-      : mapped;
+    const mapped = rows.map((row) => this.mapManageBookingRow(row));
+    const finalTotal = labelFilterEmpty
+      ? 0
+      : wantAll
+        ? mapped.length
+        : await this.prisma.venueBookings.count({ where });
+    const items = mapped;
 
     let filterOptions:
       | {
@@ -2446,40 +2521,13 @@ export class VenueManagementService {
       const optionWhere: Prisma.VenueBookingsWhereInput = {
         AND: and.filter((clause) => {
           const keys = Object.keys(clause || {});
-          return !keys.includes('reservedByUserId') && !keys.includes('submitterUserId');
+          return (
+            !keys.includes('reservedByUserId') &&
+            !keys.includes('submitterUserId')
+          );
         }),
       };
-      const optionRows = await this.prisma.venueBookings.findMany({
-        where: optionWhere,
-        include: manageBookingRowInclude,
-        take: 5000,
-      });
-      const optionMapped = optionRows.map((row) => this.mapManageBookingRow(row));
-      const reservedByMap = new Map<string, string>();
-      const submitterMap = new Map<string, string>();
-      for (const b of optionMapped as any[]) {
-        const rid = String(b.reservedByUserId || b.employeeId || '').trim();
-        const rlabel = String(b.reservedBy || '').trim();
-        if (rid && rlabel) reservedByMap.set(rid, rlabel);
-        const sid = String(b.submitterUserId || '').trim();
-        const slabel = String(b.submitter || '').trim();
-        if (sid && slabel) submitterMap.set(sid, slabel);
-      }
-      filterOptions = {
-        venues: [
-          ...new Set(optionMapped.map((b: any) => String(b.room || '')).filter(Boolean)),
-        ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
-        reservedBy: [...reservedByMap.entries()]
-          .map(([value, label]) => ({ value, label }))
-          .sort((a, b) =>
-            a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
-          ),
-        submitters: [...submitterMap.entries()]
-          .map(([value, label]) => ({ value, label }))
-          .sort((a, b) =>
-            a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
-          ),
-      };
+      filterOptions = await this.buildVenueManageFilterOptions(optionWhere);
     }
 
     return {

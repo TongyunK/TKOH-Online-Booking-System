@@ -77,8 +77,11 @@ export class VenueManagementController {
   }
 
   @Get('venues')
-  listVenues() {
-    return this.venueService.listVenues();
+  listVenues(
+    @Query('blocksFrom') blocksFrom?: string,
+    @Query('blocksTo') blocksTo?: string,
+  ) {
+    return this.venueService.listVenues({ blocksFrom, blocksTo });
   }
 
   @Post('venues')

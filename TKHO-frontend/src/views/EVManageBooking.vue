@@ -937,9 +937,19 @@ const sortBookingsList = (list) => {
 
 const sortedBookings = computed(() => bookings.value)
 
+function isAbortError (error) {
+  return (
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
 function reloadBookingsAfterControlChange () {
   currentPage.value = 1
-  loadBookings({ includeOptions: true }).catch((e) => console.error(e))
+  loadBookings({ includeOptions: false }).catch((e) => {
+    if (!isAbortError(e)) console.error(e)
+  })
 }
 
 const toggleSort = (key) => {
@@ -1076,7 +1086,9 @@ function goBookingsPage (page) {
   const next = Math.min(Math.max(1, page), totalPages.value)
   if (next === currentPage.value) return
   currentPage.value = next
-  loadBookings({ includeOptions: false }).catch((e) => console.error(e))
+  loadBookings({ includeOptions: false }).catch((e) => {
+    if (!isAbortError(e)) console.error(e)
+  })
 }
 
 watch(searchQuery, () => {
@@ -1402,10 +1414,23 @@ const getErrorMessage = (error, fallback = 'Operation failed') => {
   return fallback
 }
 
-const loadBookings = async ({ includeOptions = true } = {}) => {
+let loadBookingsSeq = 0
+let loadBookingsAbort = null
+const filterOptionsLoaded = ref(false)
+
+const loadBookings = async ({ includeOptions = false } = {}) => {
+  const wantOptions = includeOptions || !filterOptionsLoaded.value
+  const seq = ++loadBookingsSeq
+  loadBookingsAbort?.abort()
+  const controller = new AbortController()
+  loadBookingsAbort = controller
   bookingsLoading.value = true
   try {
-    const data = await listEvManageBookings(buildEvListParams({ includeOptions }))
+    const data = await listEvManageBookings(
+      buildEvListParams({ includeOptions: wantOptions }),
+      { ...SILENT_ERROR, signal: controller.signal }
+    )
+    if (seq !== loadBookingsSeq) return
     const { items, total, filterOptions } = normalizeManageListResponse(data)
     bookings.value = items
     bookingsTotal.value = total
@@ -1426,13 +1451,17 @@ const loadBookings = async ({ includeOptions = true } = {}) => {
         submitter: normalizePersonOptions(filterOptions.submitters),
         reservedBy: normalizePersonOptions(filterOptions.reservedBy)
       }
+      filterOptionsLoaded.value = true
     }
   } catch (error) {
+    if (seq !== loadBookingsSeq || controller.signal.aborted || isAbortError(error)) return
     bookings.value = []
     bookingsTotal.value = 0
     showNotice(getErrorMessage(error, 'Failed to load bookings'), 'Error')
   } finally {
-    bookingsLoading.value = false
+    if (seq === loadBookingsSeq) {
+      bookingsLoading.value = false
+    }
   }
 }
 
@@ -1440,6 +1469,7 @@ watch(bookingView, () => {
   closeExportMenu()
   if (isAdmin.value) {
     currentPage.value = 1
+    filterOptionsLoaded.value = false
     void loadBookings({ includeOptions: true })
   }
 })
@@ -1571,11 +1601,12 @@ watch(
 
 onMounted(() => {
   window.addEventListener('resize', updateTableScrollShadows, { passive: true })
-  void loadBookings()
+  void loadBookings({ includeOptions: true })
   nextTick(() => updateTableScrollShadows())
 })
 
 onUnmounted(() => {
+  loadBookingsAbort?.abort()
   window.removeEventListener('resize', updateTableScrollShadows)
 })
 

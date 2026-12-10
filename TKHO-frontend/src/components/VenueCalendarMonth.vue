@@ -57,6 +57,7 @@
             :fallback-day="day"
             :rooms="selectedRooms"
             default-color="#f97316"
+            lazy-detail
             @visible-change="(visible) => onCellPopoverVisible(dayCellKey(day, 'prev'), visible)"
           >
             <template #reference>
@@ -77,6 +78,7 @@
           :bookings="getBookingsForDay(day, 'prev')"
           :hidden-count="getHiddenBookingCount(day, 'prev')"
           :selected-rooms="selectedRooms"
+          lazy-detail
           @visible-change="(visible) => onCellPopoverVisible(dayCellKey(day, 'prev'), visible)"
         />
       </div>
@@ -119,6 +121,7 @@
             :fallback-day="day"
             :rooms="selectedRooms"
             default-color="#f97316"
+            lazy-detail
             @visible-change="(visible) => onCellPopoverVisible(dayCellKey(day, 'current'), visible)"
           >
             <template #reference>
@@ -139,6 +142,7 @@
           :bookings="getBookingsForDay(day, 'current')"
           :hidden-count="getHiddenBookingCount(day, 'current')"
           :selected-rooms="selectedRooms"
+          lazy-detail
           @visible-change="(visible) => onCellPopoverVisible(dayCellKey(day, 'current'), visible)"
         />
       </div>
@@ -181,6 +185,7 @@
             :fallback-day="day"
             :rooms="selectedRooms"
             default-color="#f97316"
+            lazy-detail
             @visible-change="(visible) => onCellPopoverVisible(dayCellKey(day, 'next'), visible)"
           >
             <template #reference>
@@ -201,6 +206,7 @@
           :bookings="getBookingsForDay(day, 'next')"
           :hidden-count="getHiddenBookingCount(day, 'next')"
           :selected-rooms="selectedRooms"
+          lazy-detail
           @visible-change="(visible) => onCellPopoverVisible(dayCellKey(day, 'next'), visible)"
         />
       </div>
@@ -224,6 +230,7 @@ import {
   isSameCalendarDay,
   getCalendarBookingBlockStyle,
   formatDateISO,
+  parseBookingCalendarDate,
   getHtmlZoomScale,
   sortVenueCalendarBookings
 } from '@/utils/venueCalendarApi'
@@ -253,11 +260,13 @@ const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const monthGridRef = ref(null)
 const measureBarRef = ref(null)
 const measureMoreRef = ref(null)
-/** 每格可见条数（DOM 实测后写入，key = dayCellKey） */
+/** 每格可见条数（公式写入，key = dayCellKey） */
 const dayLayoutMap = ref(new Map())
 const layoutEpoch = ref(0)
 /** 月历网格单行高度（由容器均分，保证各行等高） */
 const monthGridRowHeightPx = ref(0)
+/** 最近一次布局常量（Outlook 式公式用，避免每格再量 DOM） */
+const layoutMetrics = ref(null)
 /** 14" zoom + teleported=false：当前打开气泡的格子，用于抬高 z-index */
 const openPopoverCellKey = ref(null)
 let gridResizeObserver = null
@@ -344,17 +353,6 @@ function measureEventBarPx () {
   return Math.ceil(remPx(1.35))
 }
 
-/** 列表 flex 子项高度（含 el-popover 包裹），比单纯 bar 更接近真实占位 */
-function measureEventItemPx () {
-  const listEl = monthGridRef.value?.querySelector('.month-booking-list')
-  const item = listEl?.querySelector(':scope > *')
-  if (item) {
-    const h = item.offsetHeight || layoutHeightPx(item)
-    if (h > 0) return Math.ceil(h)
-  }
-  return measureEventBarPx()
-}
-
 function measureMoreFooterPx () {
   const probe = measureMoreRef.value
   if (probe) {
@@ -362,15 +360,6 @@ function measureMoreFooterPx () {
     if (h > 0) return Math.ceil(h)
   }
   return Math.ceil(remPx(1.375))
-}
-
-function measureListGapPx () {
-  const listEl = monthGridRef.value?.querySelector('.month-booking-list')
-  if (listEl) {
-    const gap = parseFloat(getComputedStyle(listEl).gap)
-    if (Number.isFinite(gap) && gap >= 0) return gap
-  }
-  return 4
 }
 
 function getMoreFooterReservePx () {
@@ -393,77 +382,69 @@ function getMetricsCellEl (grid) {
   )
 }
 
-function getCellPaddingAndGap (cellEl, metricsCellEl) {
-  const source = metricsCellEl || cellEl
-  const cs = source ? getComputedStyle(source) : null
+function getCellPaddingAndGap (cellEl) {
+  const cs = cellEl ? getComputedStyle(cellEl) : null
   return {
     pad: cs
       ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
       : remPx(0.5) * 2,
     rowGap: cs
       ? (parseFloat(cs.rowGap) || parseFloat(cs.gap) || 0)
-      : 4
+      : remPx(0.25)
   }
 }
 
-/** 公式：用格子真实 clientHeight 减 header / padding，避免 list 被内容撑高后高估 */
-function measureListAreaPx (cellEl, reserveMoreFooter, rowHeightPx, metricsCellEl = null) {
-  const cellH = (cellEl?.clientHeight || layoutHeightPx(cellEl) || rowHeightPx || 0)
-  if (cellH < 12) return 0
-
-  const headerEl = cellEl?.querySelector('.date-cell-header')
-  const dateEl = cellEl?.querySelector('.date-number')
-  const headerH = headerEl
-    ? headerEl.offsetHeight
-    : (dateEl ? dateEl.offsetHeight : Math.ceil(remPx(1)))
-
-  const { pad, rowGap } = getCellPaddingAndGap(cellEl, metricsCellEl)
-  const moreBlock = reserveMoreFooter ? getMoreFooterReservePx() : 0
-
-  return Math.max(0, cellH - pad - headerH - rowGap - moreBlock)
+function defaultHeaderHeights () {
+  const plain = Math.ceil(remPx(1) * 1.1)
+  const holiday = Math.ceil(plain + 2 + remPx(0.5625) * 1.15)
+  return { headerPlain: plain, headerHoliday: holiday }
 }
 
-/**
- * 列表可用高度：公式与 DOM clientHeight 取更小值。
- * 14" html zoom 下若只信 list offset/scroll，容易把「被内容撑开的高度」当成可用高度，导致不折叠。
- */
-function getListAreasForCell (cellEl, rowHeightPx, metricsCellEl) {
-  const footerReserve = getMoreFooterReservePx()
-  const formulaNoMore = measureListAreaPx(cellEl, false, rowHeightPx, metricsCellEl)
-  const listEl = cellEl?.querySelector('.month-booking-list')
-  const listClient = listEl ? (listEl.clientHeight || 0) : 0
-  const listOverflows = listEl
-    ? listEl.scrollHeight > listEl.clientHeight + LAYOUT_SLACK_PX
-    : false
-
-  let listNoMore = formulaNoMore
-
-  if (listClient > 0) {
-    if (cellEl?.classList.contains('has-more-trigger')) {
-      // 当前已给 +N 留位：clientHeight 是「有底栏」时的列表高度
-      const restored = listClient + footerReserve
-      listNoMore = formulaNoMore > 0 ? Math.min(formulaNoMore, restored) : restored
-    } else if (listOverflows) {
-      // 已溢出：clientHeight 可信，是约束后的真实列表区
-      listNoMore = formulaNoMore > 0 ? Math.min(formulaNoMore, listClient) : listClient
-    } else if (formulaNoMore > 0) {
-      // 未溢出时 listClient 可能≈内容高度（被撑开），绝不能单独采信
-      listNoMore = Math.min(formulaNoMore, listClient)
-      // 若 listClient 明显大于公式（被撑开），完全改用公式
-      if (listClient > formulaNoMore + LAYOUT_SLACK_PX) {
-        listNoMore = formulaNoMore
-      }
-    }
-  }
-
-  if (listNoMore <= 0) {
-    listNoMore = formulaNoMore
-  }
-
+/** 采样 1～2 个 header（非每格），供公式两档 header 高度 */
+function measureHeaderHeights (grid) {
+  const defaults = defaultHeaderHeights()
+  if (!grid) return defaults
+  const plainEl =
+    grid.querySelector('.date-cell.has-bookings:not(.has-holiday-label) .date-cell-header') ||
+    grid.querySelector('.date-cell:not(.is-public-holiday) .date-cell-header')
+  const holidayEl =
+    grid.querySelector('.date-cell.has-bookings.has-holiday-label .date-cell-header') ||
+    grid.querySelector('.date-cell.is-public-holiday .date-cell-header')
+  const headerPlain = plainEl ? layoutHeightPx(plainEl) : defaults.headerPlain
+  const headerHoliday = holidayEl
+    ? layoutHeightPx(holidayEl)
+    : Math.max(defaults.headerHoliday, headerPlain + 2 + remPx(0.5625) * 1.15)
   return {
-    listNoMore: Math.max(0, listNoMore),
-    listWithMore: Math.max(0, listNoMore - footerReserve)
+    headerPlain: Math.max(1, Math.ceil(headerPlain)),
+    headerHoliday: Math.max(1, Math.ceil(headerHoliday))
   }
+}
+
+function listAreasFromMetrics (metrics, hasHoliday) {
+  const headerH = hasHoliday ? metrics.headerHoliday : metrics.headerPlain
+  const listNoMore = Math.max(
+    0,
+    metrics.cellH - metrics.pad - headerH - metrics.rowGap
+  )
+  return {
+    listNoMore,
+    listWithMore: Math.max(0, listNoMore - metrics.moreReserve)
+  }
+}
+
+function computeLayoutFromMetrics (total, hasHoliday, metrics) {
+  if (total <= 0 || !metrics || metrics.cellH < 12) return EMPTY_DAY_LAYOUT
+  const { listNoMore, listWithMore } = listAreasFromMetrics(metrics, hasHoliday)
+  return normalizeDayLayout(
+    computeLayoutFromListAreas(
+      total,
+      listNoMore,
+      listWithMore,
+      metrics.barPx,
+      metrics.gapPx
+    ),
+    total
+  )
 }
 
 function updateUniformRowHeight () {
@@ -526,40 +507,41 @@ function normalizeDayLayout (layout, total) {
   }
 }
 
-function layoutMapSignature (map) {
-  return [...map.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}:${v.visibleCount}/${v.hiddenCount}`)
-    .join('|')
-}
-
-/** 读取网格中任意一格的 DOM（仅用于量 padding / 日期行，不用其撑开后的高度） */
-function getReferenceCellEl () {
+function collectLayoutMetrics () {
   const grid = monthGridRef.value
-  if (!grid) return null
-  return (
-    grid.querySelector('.date-cell.is-public-holiday') ||
-    grid.querySelector('.date-cell.has-bookings') ||
-    grid.querySelector('.date-cell')
-  )
+  const cellH = monthGridRowHeightPx.value
+  if (!grid || cellH < 12) return null
+
+  const metricsCell = getMetricsCellEl(grid)
+  const { pad, rowGap } = getCellPaddingAndGap(metricsCell)
+  const { headerPlain, headerHoliday } = measureHeaderHeights(grid)
+
+  return {
+    cellH,
+    pad,
+    rowGap,
+    headerPlain,
+    headerHoliday,
+    barPx: measureEventBarPx(),
+    gapPx: 4,
+    moreReserve: getMoreFooterReservePx()
+  }
 }
 
+/**
+ * Outlook 式：只量容器行高 + probe/采样 header，格子可见条数纯公式，不再 per-cell 量 list。
+ */
 function recalculateDayLayoutsOnce () {
   const grid = monthGridRef.value
   if (!grid) return false
+  if (monthGridRowHeightPx.value < 12) return false
+  if (layoutHeightPx(grid) < gridRows.value * 12) return false
 
-  const rowHeight = monthGridRowHeightPx.value
-  if (rowHeight < 12) return false
+  const metrics = collectLayoutMetrics()
+  if (!metrics) return false
+  layoutMetrics.value = metrics
 
-  const gridH = layoutHeightPx(grid)
-  if (gridH < gridRows.value * 12) return false
-
-  const barPx = measureEventItemPx()
-  const gapPx = measureListGapPx()
-  const refCell = getReferenceCellEl()
-  const metricsCell = getMetricsCellEl(grid)
   const newMap = new Map()
-
   for (const cell of monthCellsInGridOrder.value) {
     const key = dayCellKey(cell.day, cell.segment)
     const total = getBookingsForDay(cell.day, cell.segment).length
@@ -567,35 +549,14 @@ function recalculateDayLayoutsOnce () {
       newMap.set(key, EMPTY_DAY_LAYOUT)
       continue
     }
-
-    const el = grid.querySelector(`[data-cell-key="${key}"]`) || refCell
-    const { listNoMore, listWithMore } = getListAreasForCell(el, rowHeight, metricsCell)
-    let layout = normalizeDayLayout(
-      computeLayoutFromListAreas(total, listNoMore, listWithMore, barPx, gapPx),
-      total
-    )
-
-    // 二次校验：公式说全放下，但列表仍溢出 → 强制折叠
-    const listEl = el?.querySelector?.('.month-booking-list')
-    if (
-      layout.hiddenCount === 0 &&
-      total > 1 &&
-      listEl &&
-      listEl.scrollHeight > listEl.clientHeight + LAYOUT_SLACK_PX
-    ) {
-      layout = normalizeDayLayout(
-        computeLayoutFromListAreas(
-          total,
-          listEl.clientHeight,
-          Math.max(0, listEl.clientHeight - getMoreFooterReservePx()),
-          barPx,
-          gapPx
-        ),
-        total
+    newMap.set(
+      key,
+      computeLayoutFromMetrics(
+        total,
+        isPublicHolidayCell(cell.day, cell.segment),
+        metrics
       )
-    }
-
-    newMap.set(key, layout)
+    )
   }
 
   dayLayoutMap.value = newMap
@@ -604,19 +565,15 @@ function recalculateDayLayoutsOnce () {
 }
 
 async function runLayoutRecalcStable () {
-  let lastSig = ''
-
-  for (let pass = 0; pass < 6; pass++) {
-    await nextTick()
-    await new Promise((resolve) => requestAnimationFrame(resolve))
-    updateUniformRowHeight()
-    if (monthGridRowHeightPx.value < 12) continue
-    if (!recalculateDayLayoutsOnce()) continue
-
-    const sig = layoutMapSignature(dayLayoutMap.value)
-    if (sig && sig === lastSig) break
-    lastSig = sig
-  }
+  await nextTick()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  updateUniformRowHeight()
+  if (monthGridRowHeightPx.value < 12) return
+  recalculateDayLayoutsOnce()
+  // 首帧可能尚无 booking header 采样；再跑一轮即可，不再做 6 次收敛
+  await nextTick()
+  updateUniformRowHeight()
+  recalculateDayLayoutsOnce()
 }
 
 function scheduleLayoutRecalc () {
@@ -689,21 +646,33 @@ function isPublicHolidayCell (day, segment = 'current') {
   return Boolean(getHolidayLabel(day, segment))
 }
 
-function getBookingsForDay (day, segment = 'current') {
-  const targetDate = resolveCellDate(day, segment)
-  const dayBookings = props.bookings.filter(booking =>
-    isSameCalendarDay(booking.date, targetDate)
-  )
+/** 一次建按日索引，避免每个格子反复全表 filter */
+const bookingsByDayYmd = computed(() => {
+  const map = new Map()
+  const selectedNames = new Set((props.selectedRooms || []).map((room) => room.name))
+  if (!selectedNames.size) return map
 
-  if (!props.selectedRooms || props.selectedRooms.length === 0) {
-    return []
+  for (const booking of props.bookings || []) {
+    if (!selectedNames.has(booking.roomName)) continue
+    const ymd = parseBookingCalendarDate(booking.date)
+    if (!ymd) continue
+    let list = map.get(ymd)
+    if (!list) {
+      list = []
+      map.set(ymd, list)
+    }
+    list.push(booking)
   }
 
-  const selectedRoomNames = props.selectedRooms.map(room => room.name)
-  return sortVenueCalendarBookings(
-    dayBookings.filter(booking => selectedRoomNames.includes(booking.roomName)),
-    props.selectedRooms
-  )
+  for (const [ymd, list] of map.entries()) {
+    map.set(ymd, sortVenueCalendarBookings(list, props.selectedRooms))
+  }
+  return map
+})
+
+function getBookingsForDay (day, segment = 'current') {
+  const ymd = formatDateISO(resolveCellDate(day, segment))
+  return bookingsByDayYmd.value.get(ymd) || []
 }
 
 /** 与模板一致的 35/42 格顺序 */
@@ -735,7 +704,15 @@ function getDayLayout (day, segment = 'current') {
   const cached = dayLayoutMap.value.get(key)
   if (cached) return normalizeDayLayout(cached, total)
 
-  // 首帧保守：先最多显示 2 条并露出 +N，避免「先全量渲染 → 高度被撑开 → 误判不需折叠」
+  // 首帧：用已采集 metrics 公式直接算，避免先画 2 条再跳变
+  if (layoutMetrics.value?.cellH >= 12) {
+    return computeLayoutFromMetrics(
+      total,
+      isPublicHolidayCell(day, segment),
+      layoutMetrics.value
+    )
+  }
+
   const initialVisible = Math.min(total, 2)
   return normalizeDayLayout(
     { visibleCount: initialVisible, hiddenCount: Math.max(0, total - initialVisible) },
@@ -1098,7 +1075,10 @@ watch(
   /* 色条颜色与背景由 getMonthEventStyle 内联设置 */
   padding: 3px 6px 3px 7px;
   box-sizing: border-box;
+  /* 固定高度，配合公式算可见条数（Outlook 式），避免内容撑开反馈环 */
+  height: 1.35rem;
   min-height: 1.35rem;
+  max-height: 1.35rem;
   display: flex;
   align-items: center;
   cursor: default;

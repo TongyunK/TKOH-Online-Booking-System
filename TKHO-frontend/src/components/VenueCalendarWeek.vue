@@ -43,6 +43,7 @@
                 :rooms="selectedRooms"
                 default-color="#f97316"
                 :teleported="false"
+                lazy-detail
               >
                 <template #reference>
                   <div

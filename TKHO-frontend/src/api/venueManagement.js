@@ -44,12 +44,12 @@ export function uploadVenueImage(venueId, file) {
 }
 
 /** params: scope 'my'|'all' + page/pageSize/q/date/sort/filters/all/includeOptions */
-export function listVenueManageBookings(scopeOrParams = 'my') {
+export function listVenueManageBookings(scopeOrParams = 'my', config = {}) {
   const params =
     typeof scopeOrParams === 'string'
       ? { scope: scopeOrParams }
       : scopeOrParams
-  return request.get('/venue-management/bookings', { params })
+  return request.get('/venue-management/bookings', { params, ...config })
 }
 
 export function updateVenueManageBooking(id, payload) {

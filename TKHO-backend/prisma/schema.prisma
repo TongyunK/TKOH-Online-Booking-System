@@ -44,6 +44,7 @@ model User {
   venueBookingsCancelled VenueBookings[] @relation("VenueBookingCancelledBy")
   evBookingsSubmitted   EvBookings[]    @relation("EvBookingSubmitter")
   yearlyQuotas          UserYearlyQuotas[]
+  licensePlates         license_plates[]
 
   @@map("user")
 }
@@ -226,6 +227,7 @@ model license_plates {
   is_default   Boolean      @default(false)
   status       String       @default("active")
   created_at   DateTime     @default(now()) @db.Timestamptz(6)
+  user         User?        @relation(fields: [user_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   ev_bookings  EvBookings[]
 }
 
@@ -286,6 +288,7 @@ model VenueBookings {
   venueTeaService   VenueTeaService?
 
   @@index([venueId, bookingDate], map: "idx_venue_bookings_venue_date")
+  @@index([bookingDate], map: "idx_venue_bookings_booking_date")
   @@index([approvalStatus], map: "idx_venue_bookings_approval_status")
   @@index([bookingType, approvalStatus, bookingDate], map: "idx_venue_bookings_pending_count")
   @@map("venue_bookings")
