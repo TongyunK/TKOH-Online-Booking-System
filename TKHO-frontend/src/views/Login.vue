@@ -2,8 +2,11 @@
   <div class="login-container flex flex-col bg-[#f8ecdd]" :class="{ 'login-compact': loginCompact }">
     <header class="login-header w-full">
       <div class="header-content">
-        <img src="../assets/TKOH_logo.png" alt="TKOH Logo" class="login-header-logo" />
-        <h1 class="login-title">TKOH Venue & EV Charging Booking System</h1>
+        <img src="../assets/WiseSystem_icon.png" alt="Wise Logo" class="login-header-logo" />
+        <h1 class="login-title">
+          <span class="title-main">TKOH</span>
+          <span class="title-subtitle">GA Service Center</span>
+        </h1>
       </div>
     </header>
 
@@ -554,6 +557,16 @@ const handleLogin = async () => {
   font-weight: 700;
 }
 
+.title-main {
+  font-weight: 700;
+}
+
+.title-subtitle {
+  margin-left: 6px;
+  font-weight: 400;
+  opacity: 0.95;
+}
+
 .system-buttons-container {
   /* 用 100% 而非 100vw，避免视口滚动条宽度变化时左右位移 */
   width: min(calc(100% - 2rem), 480px);
@@ -1070,6 +1083,10 @@ const handleLogin = async () => {
   .login-title {
     font-size: 1rem;
     line-height: 1.5rem;
+  }
+
+  .title-subtitle {
+    font-size: 0.9rem;
   }
 
   .system-buttons-container {

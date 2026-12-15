@@ -45,14 +45,7 @@
       .badge {
         width: 36px;
         height: 36px;
-        border-radius: 10px;
-        display: grid;
-        place-items: center;
-        background: linear-gradient(145deg, #22c55e, #15803d);
-        color: #fff;
-        font-weight: 800;
-        font-size: 0.85rem;
-        box-shadow: 0 8px 18px rgba(22, 163, 74, 0.28);
+        object-fit: contain;
         flex-shrink: 0;
       }
 
@@ -67,6 +60,13 @@
         margin: 2px 0 0;
         color: #94a3b8;
         font-size: 0.8rem;
+      }
+
+      .version {
+        margin-left: auto;
+        color: #94a3b8;
+        font-size: 0.85rem;
+        flex-shrink: 0;
       }
 
       .field {
@@ -192,7 +192,7 @@
   <body>
     <div class="shell">
       <div class="header">
-        <div class="badge">TK</div>
+        <img class="badge" src="WiseSystem_icon.svg" alt="" />
         <div class="titles">
           <h1>Display Settings</h1>
           <p>Configure this device's display URL</p>
@@ -231,6 +231,8 @@
     <script>
       const DEFAULT_ORIGIN = 'https://103.68.62.241:3243'
       const PRESETS = [
+        { label: 'wise 1', path: '/VenueBooking/Display?venueId=8' },
+        { label: 'wise 2', path: '/VenueBooking/Display?venueId=9' },
         { label: 'Discussion Room', path: '/VenueBooking/Display?displayType=single&venueId=4' },
         { label: 'Function Room', path: '/VenueBooking/Display?displayType=single&venueId=5' },
         { label: 'Lecture Theatre', path: '/VenueBooking/Display?displayType=single&venueId=6' },

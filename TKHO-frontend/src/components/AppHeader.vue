@@ -5,7 +5,7 @@
     :class="{ 'header-stacked': headerStacked }"
   >
     <div ref="headerLeftRef" class="header-left flex items-center gap-3">
-      <img src="../assets/TKOH_logo.png" alt="TKOH Logo" class="header-logo" />
+      <img src="../assets/WiseSystem_icon.png" alt="Wise Logo" class="header-logo" />
       <h1 class="header-title text-lg">{{ headerTitle }}</h1>
     </div>
 
@@ -410,7 +410,7 @@ const saveCurrentPath = () => {
 }
 
 .header-logo {
-  height: 32px;
+  height: 36px;
   width: auto;
   object-fit: contain;
 }
@@ -702,7 +702,7 @@ const saveCurrentPath = () => {
   }
 
   .header-logo {
-    height: 24px;
+    height: 28px;
   }
 
   .header-actions :deep(.tips-button),
@@ -724,7 +724,7 @@ const saveCurrentPath = () => {
   }
 
   .header-logo {
-    height: 24px;
+    height: 28px;
   }
 
   .header-actions :deep(.tips-button),
