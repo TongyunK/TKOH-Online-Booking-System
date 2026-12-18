@@ -2,6 +2,7 @@ package hk.org.ha.tkoh.displayplayer;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -23,28 +24,36 @@ import android.widget.Toast;
 
 import com.caverock.androidsvg.SVG;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 
 public class SettingsActivity extends Activity {
   static final int RESULT_EXIT = RESULT_FIRST_USER;
-  private static final String DEFAULT_ORIGIN = "https://103.68.62.241:3243";
-  private static final String[][] PRESETS = {
-    { "wise 1", "/VenueBooking/Display?venueId=8" },
-    { "wise 2", "/VenueBooking/Display?venueId=9" },
-    { "Discussion Room", "/VenueBooking/Display?displayType=single&venueId=4" },
-    { "Function Room", "/VenueBooking/Display?displayType=single&venueId=5" },
-    { "Lecture Theatre", "/VenueBooking/Display?displayType=single&venueId=6" },
-    { "Auditorium", "/VenueBooking/Display?displayType=single&venueId=7" },
-    { "Tea Service", "/VenueBooking/Display/TeaService" },
-    { "Venue Merge Screen", "/VenueBooking/Display/Merge" },
-    { "EV Display", "/evBooking/Display" }
-  };
+  private static final String FALLBACK_ORIGIN = "https://103.68.62.241:3243";
+
+  private static final class ShortcutButton {
+    final String name;
+    final String link;
+
+    ShortcutButton(String name, String link) {
+      this.name = name;
+      this.link = link;
+    }
+  }
 
   private ConfigStore configStore;
   private EditText linkInput;
   private EditText reloadHoursInput;
-  private final java.util.ArrayList<Button> presetButtons = new java.util.ArrayList<>();
-  private final java.util.ArrayList<String> presetPaths = new java.util.ArrayList<>();
+  private String defaultOrigin = FALLBACK_ORIGIN;
+  private final ArrayList<ShortcutButton> shortcutButtons = new ArrayList<>();
+  private final ArrayList<Button> presetButtons = new ArrayList<>();
+  private final ArrayList<String> presetMatchKeys = new ArrayList<>();
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -112,20 +121,23 @@ public class SettingsActivity extends Activity {
       }
     });
 
+    loadShortcutButtons();
+
     LinearLayout presets = new LinearLayout(this);
     presets.setOrientation(LinearLayout.VERTICAL);
     presets.setPadding(0, dp(8), 0, dp(4));
 
     LinearLayout row = null;
-    for (int i = 0; i < PRESETS.length; i++) {
+    for (int i = 0; i < shortcutButtons.size(); i++) {
       if (i % 2 == 0) {
         row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         presets.addView(row, fieldLp());
       }
-      Button chip = presetButton(PRESETS[i][0], PRESETS[i][1]);
+      ShortcutButton item = shortcutButtons.get(i);
+      Button chip = presetButton(item.name, item.link);
       presetButtons.add(chip);
-      presetPaths.add(PRESETS[i][1]);
+      presetMatchKeys.add(presetMatchKey(item.link));
       LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
           0,
           ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -238,7 +250,62 @@ public class SettingsActivity extends Activity {
     markActivePreset();
   }
 
-  private Button presetButton(String label, String path) {
+  private void loadShortcutButtons() {
+    shortcutButtons.clear();
+    try (InputStream in = getAssets().open("shortcut-buttons.json");
+         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+      StringBuilder sb = new StringBuilder();
+      String line;
+      while ((line = reader.readLine()) != null) {
+        sb.append(line);
+      }
+      JSONObject root = new JSONObject(sb.toString());
+      String origin = root.optString("defaultOrigin", "").trim();
+      if (!origin.isEmpty()) defaultOrigin = origin;
+      JSONArray buttons = root.optJSONArray("buttons");
+      if (buttons == null) return;
+      for (int i = 0; i < buttons.length(); i++) {
+        JSONObject item = buttons.optJSONObject(i);
+        if (item == null) continue;
+        String name = item.optString("name", item.optString("label", "")).trim();
+        String link = item.optString("link", item.optString("path", "")).trim();
+        if (!name.isEmpty() && !link.isEmpty()) {
+          shortcutButtons.add(new ShortcutButton(name, link));
+        }
+      }
+    } catch (Exception ignored) {
+      // Keep empty shortcuts if asset missing/invalid.
+    }
+  }
+
+  private String resolveShortcutLink(String link) {
+    String value = String.valueOf(link == null ? "" : link).trim();
+    if (value.regionMatches(true, 0, "http://", 0, 7)
+        || value.regionMatches(true, 0, "https://", 0, 8)) {
+      return value;
+    }
+    return originFromLink() + value;
+  }
+
+  private String presetMatchKey(String link) {
+    String value = String.valueOf(link == null ? "" : link).trim();
+    if (value.regionMatches(true, 0, "http://", 0, 7)
+        || value.regionMatches(true, 0, "https://", 0, 8)) {
+      try {
+        Uri uri = Uri.parse(value);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        String query = uri.getQuery();
+        return (query == null || query.isEmpty())
+            ? path.toLowerCase()
+            : (path + "?" + query).toLowerCase();
+      } catch (Exception e) {
+        return value.toLowerCase();
+      }
+    }
+    return value.toLowerCase();
+  }
+
+  private Button presetButton(String label, String link) {
     Button button = new Button(this);
     button.setText(label);
     button.setAllCaps(false);
@@ -247,7 +314,7 @@ public class SettingsActivity extends Activity {
     button.setBackground(rounded(0xFF1E293B, dp(999)));
     button.setPadding(dp(8), dp(8), dp(8), dp(8));
     button.setOnClickListener(v -> {
-      linkInput.setText(originFromLink() + path);
+      linkInput.setText(resolveShortcutLink(link));
       markActivePreset();
     });
     return button;
@@ -256,7 +323,8 @@ public class SettingsActivity extends Activity {
   private void markActivePreset() {
     String current = linkInput.getText().toString().trim().toLowerCase();
     for (int i = 0; i < presetButtons.size(); i++) {
-      boolean active = current.contains(presetPaths.get(i).toLowerCase());
+      String key = presetMatchKeys.get(i);
+      boolean active = !key.isEmpty() && current.contains(key);
       applyPresetStyle(presetButtons.get(i), active);
     }
   }
@@ -279,11 +347,11 @@ public class SettingsActivity extends Activity {
       String scheme = uri.getScheme();
       String host = uri.getHost();
       int port = uri.getPort();
-      if (scheme == null || host == null) return DEFAULT_ORIGIN;
+      if (scheme == null || host == null) return defaultOrigin;
       if (port > 0) return scheme + "://" + host + ":" + port;
       return scheme + "://" + host;
     } catch (Exception e) {
-      return DEFAULT_ORIGIN;
+      return defaultOrigin;
     }
   }
 
@@ -333,17 +401,49 @@ public class SettingsActivity extends Activity {
     ImageView view = new ImageView(this);
     view.setScaleType(ImageView.ScaleType.FIT_CENTER);
     int size = dp(36);
+    Bitmap bitmap = loadBrandingBitmap(size);
+    if (bitmap != null) {
+      view.setImageBitmap(bitmap);
+    } else {
+      view.setImageResource(R.mipmap.ic_launcher);
+    }
+    return view;
+  }
+
+  private Bitmap loadBrandingBitmap(int size) {
+    Bitmap png = decodeAssetPng("WiseSystem_icon.png", size);
+    if (png != null) {
+      return png;
+    }
     try {
       SVG svg = SVG.getFromAsset(getAssets(), "WiseSystem_icon.svg");
       svg.setDocumentWidth(size);
       svg.setDocumentHeight(size);
       Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
       svg.renderToCanvas(new Canvas(bitmap));
-      view.setImageBitmap(bitmap);
+      return bitmap;
     } catch (Exception ignored) {
-      view.setImageResource(R.mipmap.ic_launcher);
+      return null;
     }
-    return view;
+  }
+
+  private Bitmap decodeAssetPng(String assetName, int size) {
+    try (InputStream stream = getAssets().open(assetName)) {
+      Bitmap raw = BitmapFactory.decodeStream(stream);
+      if (raw == null) {
+        return null;
+      }
+      if (raw.getWidth() == size && raw.getHeight() == size) {
+        return raw;
+      }
+      Bitmap scaled = Bitmap.createScaledBitmap(raw, size, size, true);
+      if (scaled != raw) {
+        raw.recycle();
+      }
+      return scaled;
+    } catch (Exception ignored) {
+      return null;
+    }
   }
 
   private int dp(int value) {

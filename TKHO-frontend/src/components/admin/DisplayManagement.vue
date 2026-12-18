@@ -26,15 +26,17 @@
                         Single
                       </button>
                       <button
+                        v-if="enableWiseDisplayUi"
                         :class="['type-btn', 'type-btn-wise', { active: row.displayType === 'wise' }]"
-                        :disabled="row.venueId == null"
+                        :disabled="row.venueId == null || !enableWiseDisplayUi"
                         @click="row.displayType = 'wise'"
                       >
                         Wise Dark
                       </button>
                       <button
+                        v-if="enableWiseDisplayUi"
                         :class="['type-btn', 'type-btn-light', { active: row.displayType === 'light' }]"
-                        :disabled="row.venueId == null"
+                        :disabled="row.venueId == null || !enableWiseDisplayUi"
                         @click="row.displayType = 'light'"
                       >
                         Wise Light
@@ -104,7 +106,7 @@
                 </div>
               </div>
 
-              <div class="table-card">
+              <div v-if="enableWiseDisplayUi" class="table-card">
                 <div class="card-title">Wise Dark Portrait Display</div>
                 <div class="link-list">
                   <div v-for="item in wisePreviewLinks" :key="item.key" class="link-row">
@@ -115,7 +117,7 @@
                 </div>
               </div>
 
-              <div class="table-card">
+              <div v-if="enableWiseDisplayUi" class="table-card">
                 <div class="card-title">Wise Light Portrait Display</div>
                 <div class="link-list">
                   <div v-for="item in lightPreviewLinks" :key="item.key" class="link-row">
@@ -262,6 +264,7 @@ import {
   uploadMergeQrImage,
   clearMergeQrImage
 } from '@/api/displayManagement'
+import { getSystemFeatures } from '@/api/systemSettings'
 import ApiProtectedImg from '@/components/ApiProtectedImg.vue'
 
 const activeTab = ref('rules')
@@ -272,6 +275,7 @@ const mergePanelTitlePlaceholder = 'Conference Room | 8/F Ambulatory Care Block\
 const rulesCurrentPage = ref(1)
 const rulesPageSize = ref(20)
 const loading = ref(false)
+const enableWiseDisplayUi = ref(false)
 
 const config = ref(null)
 const showNoticeDialog = ref(false)
@@ -310,6 +314,16 @@ function buildFormFromConfig (data) {
 
 const form = ref(buildFormFromConfig({ venueRules: [] }))
 
+async function loadFeatureFlags () {
+  try {
+    const data = await getSystemFeatures()
+    enableWiseDisplayUi.value = data?.enableWiseDisplayUi === true
+  } catch (e) {
+    console.error(e)
+    enableWiseDisplayUi.value = false
+  }
+}
+
 async function loadDisplayConfig () {
   loading.value = true
   try {
@@ -323,8 +337,9 @@ async function loadDisplayConfig () {
   }
 }
 
-onMounted(() => {
-  loadDisplayConfig()
+onMounted(async () => {
+  await loadFeatureFlags()
+  await loadDisplayConfig()
 })
 
 const showSaveConfigButton = computed(() => {

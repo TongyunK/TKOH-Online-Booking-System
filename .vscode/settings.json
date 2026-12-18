@@ -1,4 +1,20 @@
 {
     "editor.fontSize": 14,
-    "editor.allowVariableFontsInAccessibilityMode": true
+    "editor.allowVariableFontsInAccessibilityMode": true,
+    "files.associations": {
+        "**/TKOH-display-player/app-identity.json": "jsonc"
+    },
+    "files.watcherExclude": {
+        "**/TKOH-display-player/windows/dist/**": true,
+        "**/TKOH-display-player/windows/release/**": true,
+        "**/TKOH-display-player/android/**/build/**": true
+    },
+    "search.exclude": {
+        "**/TKOH-display-player/windows/dist": true,
+        "**/TKOH-display-player/windows/release": true
+    },
+    "files.exclude": {
+        "**/TKOH-display-player/windows/dist": true,
+        "**/TKOH-display-player/windows/release": true
+    }
 }

@@ -2,8 +2,11 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuard
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { AdminRoleGuard } from '../auth/guards/admin-role.guard';
+import { SuperAdminGuard } from '../auth/guards/super-admin.guard';
 import { ApprovePendingDto } from './dto/approve-pending.dto';
+import { CreateSuperAdminDto } from './dto/create-super-admin.dto';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateSuperAdminDto } from './dto/update-super-admin.dto';
 import {
   ListPendingUsersQuery,
   ListUsersQuery,
@@ -64,6 +67,53 @@ export class UserManagementController {
       Number(pageSize ?? 20),
       scope,
     );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(SuperAdminGuard)
+  @Get('superadmins')
+  listSuperAdmins() {
+    return this.userManagementService.listSuperAdmins();
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(SuperAdminGuard)
+  @Post('superadmins')
+  createSuperAdmin(@Body() dto: CreateSuperAdminDto, @Req() req: any) {
+    return this.userManagementService.createSuperAdmin(dto, req?.user);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(SuperAdminGuard)
+  @Patch('superadmins/:id')
+  updateSuperAdmin(
+    @Param('id') id: string,
+    @Body() dto: UpdateSuperAdminDto,
+    @Req() req: any,
+  ) {
+    return this.userManagementService.updateSuperAdmin(id, dto, req?.user);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(SuperAdminGuard)
+  @Patch('superadmins/:id/status')
+  updateSuperAdminStatus(
+    @Param('id') id: string,
+    @Body() dto: UpdateStatusDto,
+    @Req() req: any,
+  ) {
+    return this.userManagementService.updateSuperAdminStatus(
+      id,
+      dto.status,
+      req?.user,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(SuperAdminGuard)
+  @Delete('superadmins/:id')
+  deleteSuperAdmin(@Param('id') id: string, @Req() req: any) {
+    return this.userManagementService.deleteSuperAdmin(id, req?.user);
   }
 
   @ApiBearerAuth()

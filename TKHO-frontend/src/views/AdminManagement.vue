@@ -22,7 +22,7 @@
         </div>
         <nav class="sidebar-menu">
           <div
-            v-for="item in menuItems"
+            v-for="item in primaryMenuItems"
             :key="item.key"
             :class="['menu-item', { active: activeMenu === item.key }]"
             @click="navigateTo(item.path)"
@@ -33,6 +33,16 @@
             <span v-if="item.badge && item.badge > 0" class="menu-badge">{{ item.badge > 99 ? '99+' : item.badge }}</span>
           </div>
         </nav>
+        <div v-if="administratorMenuItem" class="sidebar-footer-menu">
+          <div
+            :class="['menu-item', { active: activeMenu === administratorMenuItem.key }]"
+            :title="administratorMenuItem.label"
+            @click="navigateTo(administratorMenuItem.path)"
+          >
+            <font-awesome-icon :icon="['fas', administratorMenuItem.icon]" class="menu-icon" />
+            <span v-if="!isCollapsed" class="menu-label">{{ administratorMenuItem.label }}</span>
+          </div>
+        </div>
         <div class="sidebar-toggle" @click="toggleSidebar">
           <font-awesome-icon :icon="['fas', isCollapsed ? 'angles-right' : 'angles-left']" />
         </div>
@@ -65,7 +75,7 @@ const { pendingBookingsCount, pendingUsersCount } = storeToRefs(adminStore)
 
 const isCollapsed = ref(false)
 
-const menuItems = computed(() => [
+const primaryMenuItems = computed(() => [
   { key: 'approval', label: 'Meeting Approval', icon: 'check-circle', path: '/admin/approval', badge: pendingBookingsCount.value },
   { key: 'ev', label: 'EV Management', icon: 'car', path: '/admin/ev' },
   { key: 'venue', label: 'Venue Management', icon: 'building', path: '/admin/venue' },
@@ -76,6 +86,22 @@ const menuItems = computed(() => [
   { key: 'display', label: 'Display Management', icon: 'desktop', path: '/admin/display' },
   { key: 'system-settings', label: 'System Settings', icon: 'gear', path: '/admin/system-settings' }
 ])
+
+const administratorMenuItem = computed(() => {
+  if (userStore.userInfo?.isSuperAdmin !== true) return null
+  return {
+    key: 'administrator',
+    label: 'Administrator',
+    icon: 'lock',
+    path: '/admin/administrator'
+  }
+})
+
+const menuItems = computed(() => {
+  const items = [...primaryMenuItems.value]
+  if (administratorMenuItem.value) items.push(administratorMenuItem.value)
+  return items
+})
 
 const isAdminHome = computed(() => {
   const p = route.path
@@ -158,6 +184,12 @@ const navigateTo = (path) => {
 
 .admin-sidebar.collapsed {
   width: 70px;
+}
+
+.sidebar-footer-menu {
+  flex-shrink: 0;
+  padding: 0.15rem 0 0.25rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .sidebar-toggle {

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from '@
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { EvManagementService } from './ev-management.service';
+import { SystemSettingsService } from '../system-settings/system-settings.service';
 import { CreateEvParkingDto } from './dto/create-ev-parking.dto';
 import { UpdateEvParkingDto } from './dto/update-ev-parking.dto';
 import { CreateEvTimePeriodDto } from './dto/create-ev-time-period.dto';
@@ -15,7 +16,10 @@ import { UpdateEvManageBookingDto } from './dto/update-ev-manage-booking.dto';
 @ApiBearerAuth()
 @Controller('api/ev-management')
 export class EvManagementController {
-  constructor(private readonly evManagementService: EvManagementService) {}
+  constructor(
+    private readonly evManagementService: EvManagementService,
+    private readonly systemSettingsService: SystemSettingsService,
+  ) {}
 
   @Public()
   @Get('public/display')
@@ -79,7 +83,14 @@ export class EvManagementController {
   }
 
   @Patch('booking-window')
-  publishBookingWindow(@Body() dto: PublishEvWindowDto) {
+  async publishBookingWindow(
+    @Req() req: { user?: { isSuperAdmin?: boolean; role?: string } },
+    @Body() dto: PublishEvWindowDto,
+  ) {
+    await this.systemSettingsService.assertCanEditBookingDateRange(
+      req.user,
+      'evBookingDateRange',
+    );
     return this.evManagementService.publishEvBookingWindow(dto);
   }
 

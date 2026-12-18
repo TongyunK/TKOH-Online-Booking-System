@@ -270,14 +270,18 @@ function createWindow () {
   const config = readConfig()
   currentTargetUrl = buildDisplayUrl(config)
   allowedHost = allowedHostFromLink(config.link)
-  const iconPath = path.join(__dirname, 'icon.ico')
+  const iconPng = path.join(__dirname, 'icon.png')
+  const iconIco = path.join(__dirname, 'icon.ico')
+  const iconPath = fs.existsSync(iconPng)
+    ? iconPng
+    : (fs.existsSync(iconIco) ? iconIco : undefined)
 
   mainWindow = new BrowserWindow({
     fullscreen: true,
     kiosk: true,
     autoHideMenuBar: true,
     backgroundColor: '#001e5c',
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: iconPath,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -363,9 +367,7 @@ function createWindow () {
 }
 
 ipcMain.handle('settings-get-version', () => app.getVersion())
-
 ipcMain.handle('settings-get-config', () => readConfig())
-ipcMain.handle('settings-get-version', () => app.getVersion())
 
 ipcMain.handle('settings-save-config', (_event, config) => {
   writeConfig(config)

@@ -10,7 +10,7 @@ import { CreateAccessRoleDto } from './dto/create-access-role.dto';
 import { UpdateAccessRoleDto } from './dto/update-access-role.dto';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateDepartmentDto } from './dto/update-department.dto';
-import { isSuperAdminAuth } from '../auth/super-admin.util';
+import { isSuperAdminRole } from '../auth/super-admin.util';
 
 type AccessRoleRow = {
   id: bigint;
@@ -66,9 +66,7 @@ export class AccessRightService {
       const key = u.accessRoleId.toString();
       countByRoleId.set(key, (countByRoleId.get(key) ?? 0) + 1);
     }
-    const visibleRoles = isSuperAdminAuth(auth)
-      ? roles
-      : roles.filter((r) => String(r.role_name || '').toLowerCase() !== 'superadmin');
+    const visibleRoles = roles.filter((r) => !isSuperAdminRole(r.role_name));
     return visibleRoles.map((r) => this.mapRole(r, countByRoleId.get(r.id.toString()) ?? 0));
   }
 
@@ -94,6 +92,9 @@ export class AccessRightService {
   }
 
   async createRole(dto: CreateAccessRoleDto) {
+    if (isSuperAdminRole(dto.roleName)) {
+      throw new BadRequestException('SuperAdmin role cannot be created in Access Right');
+    }
     const max = await this.prisma.access_roles.aggregate({ _max: { id: true } });
     const nextId = (max._max.id ?? BigInt(0)) + BigInt(1);
     try {
@@ -120,6 +121,9 @@ export class AccessRightService {
     const roleId = BigInt(id);
     const exists = await this.prisma.access_roles.findUnique({ where: { id: roleId } });
     if (!exists) throw new NotFoundException('Role not found');
+    if (isSuperAdminRole(exists.role_name) || isSuperAdminRole(dto.roleName)) {
+      throw new BadRequestException('SuperAdmin role cannot be modified in Access Right');
+    }
 
     const data: Prisma.access_rolesUpdateInput = {};
     if (dto.roleName !== undefined) data.role_name = dto.roleName.trim();
@@ -164,6 +168,9 @@ export class AccessRightService {
     const roleId = BigInt(id);
     const exists = await this.prisma.access_roles.findUnique({ where: { id: roleId } });
     if (!exists) throw new NotFoundException('Role not found');
+    if (isSuperAdminRole(exists.role_name)) {
+      throw new BadRequestException('SuperAdmin role cannot be deleted');
+    }
     const cnt = await this.prisma.user.count({
       where: {
         accessRoleId: roleId,

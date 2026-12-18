@@ -22,7 +22,7 @@
           <aside class="settings-sidebar">
             <nav class="sidebar-nav" aria-label="Settings category filter">
               <button
-                v-for="item in categoryOptions"
+                v-for="item in visibleCategoryOptions"
                 :key="item.id"
                 type="button"
                 class="sidebar-filter-btn"
@@ -37,7 +37,7 @@
           <div class="settings-main">
             <div class="settings-grid">
             <section
-              v-if="isCategoryVisible('account')"
+              v-if="isCategoryVisible('account') && isOpen('userInactiveAfterMonths')"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -69,7 +69,7 @@
             </section>
 
             <section
-              v-if="isCategoryVisible('account')"
+              v-if="isCategoryVisible('account') && isOpen('userAutoLogoutMinutes')"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -101,7 +101,7 @@
             </section>
 
             <section
-              v-if="isCategoryVisible('holidays')"
+              v-if="isCategoryVisible('holidays') && isOpen('hkPublicHolidaysUrl')"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -137,7 +137,7 @@
             </section>
 
             <section
-              v-if="isCategoryVisible('ev')"
+              v-if="isCategoryVisible('ev') && (isOpen('evDateUpdateTime') || isOpen('evWeeklyBookingLimit'))"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -155,7 +155,7 @@
 
               <div class="setting-card-body">
                 <div class="field-row field-row--ev">
-                  <div class="field-group">
+                  <div v-if="isOpen('evDateUpdateTime')" class="field-group">
                     <label class="field-label" for="ev-date-update-time">Date update time</label>
                     <el-input
                       id="ev-date-update-time"
@@ -166,7 +166,7 @@
                     />
                     <p class="field-hint">HKT. (HH:mm) Daily calendar roll-forward time.</p>
                   </div>
-                  <div class="field-group">
+                  <div v-if="isOpen('evWeeklyBookingLimit')" class="field-group">
                     <label class="field-label" for="ev-weekly-booking-limit">Weekly limit per user</label>
                     <el-input-number
                       id="ev-weekly-booking-limit"
@@ -184,7 +184,7 @@
             </section>
 
             <section
-              v-if="isCategoryVisible('venue')"
+              v-if="isCategoryVisible('venue') && isOpen('venueBookingMinGapMinutes')"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -216,7 +216,7 @@
             </section>
 
             <section
-              v-if="isCategoryVisible('venue')"
+              v-if="isCategoryVisible('venue') && isOpen('venueMeetingEventTitleMaxLength')"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -251,7 +251,7 @@
             </section>
 
             <section
-              v-if="isCategoryVisible('backup')"
+              v-if="isCategoryVisible('backup') && (isOpen('dataBackupEmailEnabled') || isOpen('dataBackupReceivingEmail') || isOpen('dataBackupEmailSendTime'))"
               class="setting-card"
             >
               <div class="setting-card-header">
@@ -274,7 +274,7 @@
               </div>
 
               <div class="setting-card-body">
-                <div class="field-group field-group--switch">
+                <div v-if="isOpen('dataBackupEmailEnabled')" class="field-group field-group--switch">
                   <div class="switch-row">
                     <div class="switch-copy">
                       <label class="field-label" for="data-backup-email-enabled">Auto-send email</label>
@@ -290,7 +290,7 @@
                 </div>
 
                 <div class="field-row field-row--backup">
-                  <div class="field-group field-group--email">
+                  <div v-if="isOpen('dataBackupReceivingEmail')" class="field-group field-group--email">
                     <label class="field-label" for="data-backup-receiving-email">Receiving email</label>
                     <el-input
                       id="data-backup-receiving-email"
@@ -302,7 +302,7 @@
                     />
                     <p class="field-hint">Recipient for scheduled backup reports.</p>
                   </div>
-                  <div class="field-group field-group--time">
+                  <div v-if="isOpen('dataBackupEmailSendTime')" class="field-group field-group--time">
                     <label class="field-label" for="data-backup-email-send-time">Send time</label>
                     <el-input
                       id="data-backup-email-send-time"
@@ -315,7 +315,7 @@
                   </div>
                 </div>
 
-                <div class="backup-actions">
+                <div v-if="isOpen('dataBackupReceivingEmail')" class="backup-actions">
                   <el-button
                     type="default"
                     class="submit-btn"
@@ -353,7 +353,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import BookingStyleModal from '@/components/BookingStyleModal.vue'
 import { getSystemSettings, saveSystemSettings, sendDataBackupNow } from '@/api/systemSettings'
 import { APP_TIMEZONE } from '@/utils/appTimezone'
@@ -370,15 +370,36 @@ const noticeMessage = ref('')
 const activeCategory = ref('account')
 
 const categoryOptions = [
-  { id: 'account', label: 'User & Session' },
-  { id: 'backup', label: 'Data Backup' },
-  { id: 'ev', label: 'EV Booking' },
-  { id: 'venue', label: 'Venue Booking' },
-  { id: 'holidays', label: 'Public Holidays' }
+  { id: 'account', label: 'User & Session', fields: ['userInactiveAfterMonths', 'userAutoLogoutMinutes'] },
+  { id: 'backup', label: 'Data Backup', fields: ['dataBackupEmailEnabled', 'dataBackupReceivingEmail', 'dataBackupEmailSendTime'] },
+  { id: 'ev', label: 'EV Booking', fields: ['evDateUpdateTime', 'evWeeklyBookingLimit'] },
+  { id: 'venue', label: 'Venue Booking', fields: ['venueBookingMinGapMinutes', 'venueMeetingEventTitleMaxLength'] },
+  { id: 'holidays', label: 'Public Holidays', fields: ['hkPublicHolidaysUrl'] }
 ]
 
+const adminOpenKeys = ref(categoryOptions.flatMap((item) => item.fields))
+
+function isOpen (field) {
+  return adminOpenKeys.value.includes(field)
+}
+
+function categoryHasOpenFields (categoryId) {
+  const cat = categoryOptions.find((item) => item.id === categoryId)
+  if (!cat) return false
+  return cat.fields.some((field) => isOpen(field))
+}
+
+const visibleCategoryOptions = computed(() =>
+  categoryOptions.filter((item) => categoryHasOpenFields(item.id))
+)
+
 function isCategoryVisible (categoryId) {
-  return activeCategory.value === categoryId
+  return activeCategory.value === categoryId && categoryHasOpenFields(categoryId)
+}
+
+function ensureActiveCategoryVisible () {
+  if (categoryHasOpenFields(activeCategory.value)) return
+  activeCategory.value = visibleCategoryOptions.value[0]?.id || 'account'
 }
 
 function showNotice (message, title = 'Notice') {
@@ -444,6 +465,9 @@ function applySavedFromForm () {
 }
 
 function applySettings (data) {
+  if (Array.isArray(data?.adminOpenKeys)) {
+    adminOpenKeys.value = data.adminOpenKeys.map(String)
+  }
   form.userInactiveAfterMonths = Number(data?.userInactiveAfterMonths) || 6
   form.userAutoLogoutMinutes = Number(data?.userAutoLogoutMinutes) || 30
   form.hkPublicHolidaysUrl = String(data?.hkPublicHolidaysUrl ?? '')
@@ -468,6 +492,7 @@ function applySettings (data) {
   form.dataBackupEmailEnabled = data?.dataBackupEmailEnabled !== false
   updatedAt.value = data?.updatedAt ?? null
   applySavedFromForm()
+  ensureActiveCategoryVisible()
 }
 
 async function loadSettings () {
@@ -486,73 +511,85 @@ async function loadSettings () {
 }
 
 async function handleSave () {
-  if (!form.hkPublicHolidaysUrl) {
+  if (isOpen('hkPublicHolidaysUrl') && !form.hkPublicHolidaysUrl) {
     showNotice('Hong Kong public holidays URL is required', 'Warning')
     return
   }
 
   if (
-    !Number.isInteger(form.userAutoLogoutMinutes) ||
-    form.userAutoLogoutMinutes < 1 ||
-    form.userAutoLogoutMinutes > 1440
+    isOpen('userAutoLogoutMinutes') && (
+      !Number.isInteger(form.userAutoLogoutMinutes) ||
+      form.userAutoLogoutMinutes < 1 ||
+      form.userAutoLogoutMinutes > 1440
+    )
   ) {
     showNotice('Auto logout idle timeout must be an integer between 1 and 1440', 'Warning')
     return
   }
 
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.evDateUpdateTime)) {
+  if (isOpen('evDateUpdateTime') && !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.evDateUpdateTime)) {
     showNotice('EV date update time must be HH:mm in 24-hour format', 'Warning')
     return
   }
 
-  if (!Number.isInteger(form.evWeeklyBookingLimit) || form.evWeeklyBookingLimit < 1 || form.evWeeklyBookingLimit > 7) {
+  if (
+    isOpen('evWeeklyBookingLimit') && (
+      !Number.isInteger(form.evWeeklyBookingLimit) ||
+      form.evWeeklyBookingLimit < 1 ||
+      form.evWeeklyBookingLimit > 7
+    )
+  ) {
     showNotice('Weekly EV booking limit must be between 1 and 7', 'Warning')
     return
   }
   if (
-    !Number.isInteger(form.venueBookingMinGapMinutes) ||
-    form.venueBookingMinGapMinutes < 0 ||
-    form.venueBookingMinGapMinutes > 120
+    isOpen('venueBookingMinGapMinutes') && (
+      !Number.isInteger(form.venueBookingMinGapMinutes) ||
+      form.venueBookingMinGapMinutes < 0 ||
+      form.venueBookingMinGapMinutes > 120
+    )
   ) {
     showNotice('Venue booking minimum gap must be an integer between 0 and 120', 'Warning')
     return
   }
 
   if (
-    !Number.isInteger(form.venueMeetingEventTitleMaxLength) ||
-    form.venueMeetingEventTitleMaxLength < 1 ||
-    form.venueMeetingEventTitleMaxLength > 500
+    isOpen('venueMeetingEventTitleMaxLength') && (
+      !Number.isInteger(form.venueMeetingEventTitleMaxLength) ||
+      form.venueMeetingEventTitleMaxLength < 1 ||
+      form.venueMeetingEventTitleMaxLength > 500
+    )
   ) {
     showNotice('Meeting / Event Title max length must be an integer between 1 and 500', 'Warning')
     return
   }
 
   const receivingEmail = String(form.dataBackupReceivingEmail || '').trim()
-  if (receivingEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receivingEmail)) {
+  if (isOpen('dataBackupReceivingEmail') && receivingEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receivingEmail)) {
     showNotice('Data backup receiving email must be a valid email address', 'Warning')
     return
   }
 
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(form.dataBackupEmailSendTime)) {
+  if (isOpen('dataBackupEmailSendTime') && !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.dataBackupEmailSendTime)) {
     showNotice('Email send time must be HH:mm in 24-hour format', 'Warning')
     return
   }
 
+  const payload = {}
+  if (isOpen('userInactiveAfterMonths')) payload.userInactiveAfterMonths = form.userInactiveAfterMonths
+  if (isOpen('userAutoLogoutMinutes')) payload.userAutoLogoutMinutes = form.userAutoLogoutMinutes
+  if (isOpen('hkPublicHolidaysUrl')) payload.hkPublicHolidaysUrl = form.hkPublicHolidaysUrl
+  if (isOpen('evDateUpdateTime')) payload.evDateUpdateTime = form.evDateUpdateTime
+  if (isOpen('evWeeklyBookingLimit')) payload.evWeeklyBookingLimit = form.evWeeklyBookingLimit
+  if (isOpen('venueBookingMinGapMinutes')) payload.venueBookingMinGapMinutes = form.venueBookingMinGapMinutes
+  if (isOpen('venueMeetingEventTitleMaxLength')) payload.venueMeetingEventTitleMaxLength = form.venueMeetingEventTitleMaxLength
+  if (isOpen('dataBackupReceivingEmail')) payload.dataBackupReceivingEmail = receivingEmail
+  if (isOpen('dataBackupEmailSendTime')) payload.dataBackupEmailSendTime = form.dataBackupEmailSendTime
+  if (isOpen('dataBackupEmailEnabled')) payload.dataBackupEmailEnabled = form.dataBackupEmailEnabled
+
   saving.value = true
   try {
-    const data = await saveSystemSettings({
-      userInactiveAfterMonths: form.userInactiveAfterMonths,
-      userAutoLogoutMinutes: form.userAutoLogoutMinutes,
-      hkPublicHolidaysUrl: form.hkPublicHolidaysUrl,
-      // Login Page 设置对管理员 UI 隐藏；不随 Save 提交，避免覆盖库中已有值
-      evDateUpdateTime: form.evDateUpdateTime,
-      evWeeklyBookingLimit: form.evWeeklyBookingLimit,
-      venueBookingMinGapMinutes: form.venueBookingMinGapMinutes,
-      venueMeetingEventTitleMaxLength: form.venueMeetingEventTitleMaxLength,
-      dataBackupReceivingEmail: receivingEmail,
-      dataBackupEmailSendTime: form.dataBackupEmailSendTime,
-      dataBackupEmailEnabled: form.dataBackupEmailEnabled
-    })
+    const data = await saveSystemSettings(payload)
     applySettings(data)
     invalidateMeetingEventTitleMaxLengthCache()
     notifySystemSettingsUpdated({
@@ -605,11 +642,11 @@ async function handleSendBackupNow () {
 
   sendingBackup.value = true
   try {
-    const data = await saveSystemSettings({
-      dataBackupReceivingEmail: receivingEmail,
-      dataBackupEmailSendTime: form.dataBackupEmailSendTime,
-      dataBackupEmailEnabled: form.dataBackupEmailEnabled
-    })
+    const backupPayload = {}
+    if (isOpen('dataBackupReceivingEmail')) backupPayload.dataBackupReceivingEmail = receivingEmail
+    if (isOpen('dataBackupEmailSendTime')) backupPayload.dataBackupEmailSendTime = form.dataBackupEmailSendTime
+    if (isOpen('dataBackupEmailEnabled')) backupPayload.dataBackupEmailEnabled = form.dataBackupEmailEnabled
+    const data = await saveSystemSettings(backupPayload)
     applySettings(data)
 
     const result = await sendDataBackupNow()

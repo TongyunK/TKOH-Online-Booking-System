@@ -1,0 +1,79 @@
+// {
+//   // 系统显示名（桌面图标名 / 快捷方式名 / 启动遮罩标题）
+//   "displayName": "TKOH Display Player",
+//   // "displayName": "Room Display Player Demo",
+  
+//   // 给人看的版本号（Android versionName + Windows package version）
+//   "version": "1.0.14",
+//   // 仅 Android：整数，覆盖安装时必须比已装版本大
+//   "versionCode": 104,
+
+//   // 应用唯一 ID（一般不要改，否则无法覆盖升级）
+//   "appId": "hk.org.ha.tkoh.displayplayer",
+  
+//   // 安装包文件名前缀，如 "xxx 2.0.2.apk" / "xxx 2.0.2.exe"
+//   "artifactBaseName": "TKOH Display Player Setup",
+
+//   // EXE + APK 共用图标源（相对本目录的 PNG，建议 ≥ 512×512）
+//   "icon": "icons/TKOH_logo.png",
+//   // 设置页品牌图（.svg 或 .png）
+//   "brandingSvg": "icons/TKOH_logo.png",
+
+//   // 出厂默认大屏地址（同步到 Windows/Android config.json）
+//   "defaultLink": "https://103.68.62.241:3243/VenueBooking/Display/Merge",
+
+//   // 出厂默认定时软刷新间隔（小时；0 = 关闭）
+//   "reloadHours": 12,
+
+//   // 设置页快捷按钮：
+//   "shortcutButtons": [
+//     { "name": "Discussion Room", "link": "/VenueBooking/Display?displayType=single&venueId=4" },
+//     { "name": "Function Room", "link": "/VenueBooking/Display?displayType=single&venueId=5" },
+//     { "name": "Lecture Theatre", "link": "/VenueBooking/Display?displayType=single&venueId=6" },
+//     { "name": "Auditorium", "link": "/VenueBooking/Display?displayType=single&venueId=7" },
+//     { "name": "Tea Service", "link": "/VenueBooking/Display/TeaService" },
+//     { "name": "Venue Merge Screen", "link": "/VenueBooking/Display/Merge" },
+//     { "name": "EV Display", "link": "/evBooking/Display" }
+//   ]
+// }
+
+
+{
+  // 系统显示名（桌面图标名 / 快捷方式名 / 启动遮罩标题）
+  "displayName": "Room Display Player Demo",
+
+  // 给人看的版本号（Android versionName + Windows package version）
+  "version": "2.0.4",
+  // 仅 Android：整数，覆盖安装时必须比已装版本大
+  "versionCode": 204,
+
+  // 应用唯一 ID（一般不要改，否则无法覆盖升级）
+  "appId": "hk.wisesystem.displayplayer.demo",
+  
+  // 安装包文件名前缀，如 "xxx 2.0.2.apk" / "xxx 2.0.2.exe"
+  "artifactBaseName": "Room Display Player Demo",
+
+  // EXE + APK 共用图标源（相对本目录的 PNG，建议 ≥ 512×512）
+  "icon": "icons/WiseSystem_icon.png",
+  // 设置页品牌图（.svg 或 .png）
+  "brandingSvg": "icons/WiseSystem_brand.png",
+
+  // 出厂默认大屏地址（同步到 Windows/Android config.json）
+  "defaultLink": "http://183.179.131.82:3200/VenueBooking/Display/Merge",
+
+  // 出厂默认定时软刷新间隔（小时；0 = 关闭）
+  "reloadHours": 12,
+
+  // 设置页快捷按钮：
+  "shortcutButtons": [
+    { "name": "wise 1", "link": "/VenueBooking/Display?venueId=8" },
+    { "name": "wise 2", "link": "/VenueBooking/Display?venueId=9" },
+    { "name": "Discussion Room", "link": "/VenueBooking/Display?displayType=single&venueId=4" },
+    { "name": "Function Room", "link": "/VenueBooking/Display?displayType=single&venueId=5" },
+    { "name": "Lecture Theatre", "link": "/VenueBooking/Display?displayType=single&venueId=6" },
+    { "name": "Auditorium", "link": "/VenueBooking/Display?displayType=single&venueId=7" },
+    { "name": "Tea Service", "link": "/VenueBooking/Display/TeaService" },
+    { "name": "Venue Merge Screen", "link": "/VenueBooking/Display/Merge" },
+    { "name": "EV Display", "link": "/evBooking/Display" }
+  ]
+}

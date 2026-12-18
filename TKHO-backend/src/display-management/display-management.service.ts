@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { DisplayEventsService } from '../display-events/display-events.service';
+import { SystemSettingsService } from '../system-settings/system-settings.service';
 import {
   DISPLAY_CONFIG_DEFAULTS,
   DisplayConfigKey,
@@ -26,6 +27,7 @@ export class DisplayManagementService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly displayEvents: DisplayEventsService,
+    private readonly systemSettingsService: SystemSettingsService,
   ) {}
 
   private async unlinkDisplayUploadFile(imagePath: string | null | undefined) {
@@ -249,6 +251,7 @@ export class DisplayManagementService {
   }
 
   async getConfig() {
+    await this.systemSettingsService.revertWiseDisplayTypesIfDisabled();
     const settings = await this.ensureDefaultSettings();
     const evDisplayMode = this.getSetting(settings, DisplayConfigKey.evDisplayMode);
 
@@ -291,12 +294,31 @@ export class DisplayManagementService {
     const venues = venueIds.length
       ? await this.prisma.venues.findMany({
           where: { id: { in: venueIds } },
-          select: { id: true },
+          select: { id: true, displayType: true },
         })
       : [];
     if (venues.length !== venueIds.length) {
       throw new BadRequestException('One or more venues not found');
     }
+
+    const existingById = new Map(
+      venues.map((v) => [String(v.id), v.displayType]),
+    );
+    for (const rule of editableRules) {
+      const id = String(rule.venueId).trim();
+      await this.systemSettingsService.assertWiseDisplayTypeAllowed(
+        rule.displayType,
+        existingById.get(id),
+      );
+      await this.systemSettingsService.rememberDisplayTypeBeforeWise(
+        id,
+        existingById.get(id),
+        rule.displayType,
+      );
+    }
+    await this.systemSettingsService.assertWiseDisplayTypeAllowed(
+      evDisplayMode,
+    );
 
     const settingsBefore = await this.loadSettingsMap();
     const existingQrPath = this.getMergeQrImagePath(settingsBefore);

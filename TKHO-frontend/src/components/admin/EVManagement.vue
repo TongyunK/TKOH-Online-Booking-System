@@ -146,7 +146,7 @@
             </div>
           </div>
         </el-tab-pane>
-        <el-tab-pane label="Booking Date Range" name="bookingWindow">
+        <el-tab-pane v-if="canEditBookingDateRange" label="Booking Date Range" name="bookingWindow">
           <div class="booking-window-card">
             <div class="booking-window-header">
               <h3>EV Booking Date Range</h3>
@@ -276,7 +276,9 @@ import {
 } from '@/api/evManagement'
 import { notifyEvBookingWindowUpdated } from '@/utils/evBookingWindowSync'
 import { getCurrentCalendarYearBoundsYmd } from '@/utils/appTimezone'
+import { getSystemSettings } from '@/api/systemSettings'
 
+const canEditBookingDateRange = ref(false)
 const activeTab = ref('parking')
 const parkingList = ref([])
 const timePeriodsList = ref([])
@@ -477,7 +479,21 @@ const loadEvManagementData = async () => {
   }
 }
 
+async function loadBookingDateRangeAccess () {
+  try {
+    const data = await getSystemSettings()
+    canEditBookingDateRange.value = Array.isArray(data?.adminOpenKeys)
+      && data.adminOpenKeys.includes('evBookingDateRange')
+  } catch {
+    canEditBookingDateRange.value = false
+  }
+  if (!canEditBookingDateRange.value && activeTab.value === 'bookingWindow') {
+    activeTab.value = 'parking'
+  }
+}
+
 onMounted(() => {
+  loadBookingDateRangeAccess()
   loadEvManagementData()
 })
 

@@ -1,4 +1,4 @@
-import { IsEmail, IsNumber, IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import { IsEmail, IsNumber, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class ApprovePendingDto {
   @IsString()
@@ -7,9 +7,8 @@ export class ApprovePendingDto {
 
   @IsOptional()
   @IsString()
-  @Matches(/^[A-Z0-9]+$/, {
-    message: 'CORP User ID must contain capital letters and numbers only',
-  })
+  @MinLength(1)
+  @MaxLength(64)
   corpId?: string;
 
   @IsOptional()

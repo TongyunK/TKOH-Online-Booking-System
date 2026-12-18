@@ -1,0 +1,41 @@
+{
+  "defaultOrigin": "http://183.179.131.82:3200",
+  "buttons": [
+    {
+      "name": "wise 1",
+      "link": "/VenueBooking/Display?venueId=8"
+    },
+    {
+      "name": "wise 2",
+      "link": "/VenueBooking/Display?venueId=9"
+    },
+    {
+      "name": "Discussion Room",
+      "link": "/VenueBooking/Display?displayType=single&venueId=4"
+    },
+    {
+      "name": "Function Room",
+      "link": "/VenueBooking/Display?displayType=single&venueId=5"
+    },
+    {
+      "name": "Lecture Theatre",
+      "link": "/VenueBooking/Display?displayType=single&venueId=6"
+    },
+    {
+      "name": "Auditorium",
+      "link": "/VenueBooking/Display?displayType=single&venueId=7"
+    },
+    {
+      "name": "Tea Service",
+      "link": "/VenueBooking/Display/TeaService"
+    },
+    {
+      "name": "Venue Merge Screen",
+      "link": "/VenueBooking/Display/Merge"
+    },
+    {
+      "name": "EV Display",
+      "link": "/evBooking/Display"
+    }
+  ]
+}

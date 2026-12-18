@@ -9,17 +9,20 @@
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from './stores/user'
+import { useBrandingStore } from './stores/branding'
 import { isPublicRoute } from './utils/publicRoutes'
 import { useIdleAutoLogout } from './composables/useIdleAutoLogout'
 import GlobalStatusDialog from './components/GlobalStatusDialog.vue'
 
 const userStore = useUserStore()
+const brandingStore = useBrandingStore()
 const route = useRoute()
 
 useIdleAutoLogout()
 
 onMounted(async () => {
   userStore.initUserInfo()
+  brandingStore.fetchBranding()
   // 免登录页（登录/注册/大屏）不要带过期 token 调 /auth/me，否则会触发全局 401 并跳转登录
   if (isPublicRoute(route.path)) {
     return
@@ -38,6 +41,7 @@ onMounted(async () => {
 <style>
 :root {
   --app-header-height: 60px;
+  --app-header-bg: #0A3D1F;
 }
 
 /* 自定义日期选择器样式 - 全局样式 */

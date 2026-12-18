@@ -2,16 +2,229 @@ plugins {
   id 'com.android.application'
 }
 
+import groovy.json.JsonSlurper
+
+def identityFile = rootProject.file('../app-identity.json')
+if (!identityFile.exists()) {
+  throw new GradleException("Missing app identity file: ${identityFile.absolutePath}")
+}
+
+// Strip JSONC line/block comments without touching string literals.
+def stripJsonComments = { String text ->
+  StringBuilder out = new StringBuilder()
+  int i = 0
+  boolean inString = false
+  char stringQuote = '"'
+  boolean escaped = false
+  while (i < text.length()) {
+    char ch = text.charAt(i)
+    char next = (i + 1 < text.length()) ? text.charAt(i + 1) : 0 as char
+
+    if (inString) {
+      out.append(ch)
+      if (escaped) {
+        escaped = false
+      } else if (ch == '\\' as char) {
+        escaped = true
+      } else if (ch == stringQuote) {
+        inString = false
+      }
+      i++
+      continue
+    }
+
+    if (ch == '"' as char || ch == "'" as char) {
+      inString = true
+      stringQuote = ch
+      out.append(ch)
+      i++
+      continue
+    }
+
+    if (ch == '/' as char && next == '/' as char) {
+      i += 2
+      while (i < text.length() && text.charAt(i) != '\n' as char) i++
+      continue
+    }
+
+    if (ch == '/' as char && next == '*' as char) {
+      i += 2
+      while (i + 1 < text.length() && !(text.charAt(i) == '*' as char && text.charAt(i + 1) == '/' as char)) {
+        i++
+      }
+      i = Math.min(i + 2, text.length())
+      continue
+    }
+
+    out.append(ch)
+    i++
+  }
+  return out.toString()
+}
+
+def appIdentity = new JsonSlurper().parseText(stripJsonComments(identityFile.getText('UTF-8')))
+def identityDisplayName = String.valueOf(appIdentity.displayName ?: '').trim()
+def identityVersion = String.valueOf(appIdentity.version ?: '').trim()
+def identityAppId = String.valueOf(appIdentity.appId ?: '').trim()
+def identityArtifactBase = String.valueOf(
+  (appIdentity.artifactBaseName ?: appIdentity.displayName) ?: ''
+).trim()
+def identityVersionCode = appIdentity.versionCode instanceof Number
+  ? appIdentity.versionCode.intValue()
+  : Integer.parseInt(String.valueOf(appIdentity.versionCode))
+
+if (!identityDisplayName || !identityVersion || !identityAppId || identityVersionCode < 1) {
+  throw new GradleException("Invalid app-identity.json (displayName/version/versionCode/appId required)")
+}
+
+def escapeXml(String value) {
+  return value
+    .replace('&', '&amp;')
+    .replace('<', '&lt;')
+    .replace('>', '&gt;')
+    .replace('"', '&quot;')
+    .replace("'", '&apos;')
+}
+
+def identityIconRel = String.valueOf(appIdentity.icon ?: 'icons/app.png').trim()
+def identityBrandingRel = String.valueOf(
+  appIdentity.brandingSvg ?: 'icons/brand.svg'
+).trim()
+def identityIcon = rootProject.file("../${identityIconRel}")
+def identityBranding = rootProject.file("../${identityBrandingRel}")
+def identityBrandingExt = identityBrandingRel.contains('.')
+  ? identityBrandingRel.substring(identityBrandingRel.lastIndexOf('.')).toLowerCase()
+  : '.svg'
+if (!(identityBrandingExt in ['.svg', '.png'])) {
+  throw new GradleException("brandingSvg must be .svg or .png (got ${identityBrandingExt})")
+}
+def identityBrandingAssetName = "WiseSystem_icon${identityBrandingExt}"
+
+tasks.register('syncAppIdentityStrings') {
+  def stringsFile = file('src/main/res/values/strings.xml')
+  inputs.file(identityFile)
+  outputs.file(stringsFile)
+  doLast {
+    stringsFile.text = """<resources>
+  <string name="app_name">${escapeXml(identityDisplayName)}</string>
+</resources>
+"""
+  }
+}
+
+tasks.register('syncAppIdentityIcons') {
+  def mipmapDirs = [
+    'mipmap-mdpi',
+    'mipmap-hdpi',
+    'mipmap-xhdpi',
+    'mipmap-xxhdpi',
+    'mipmap-xxxhdpi'
+  ]
+  def launcherOutputs = mipmapDirs.collect { dir ->
+    file("src/main/res/${dir}/ic_launcher.png")
+  }
+  def brandingOutput = file("src/main/assets/${identityBrandingAssetName}")
+  def staleBrandingOutputs = ['.svg', '.png']
+    .findAll { it != identityBrandingExt }
+    .collect { file("src/main/assets/WiseSystem_icon${it}") }
+
+  inputs.file(identityFile)
+  inputs.file(identityIcon)
+  inputs.file(identityBranding)
+  outputs.files(launcherOutputs)
+  outputs.file(brandingOutput)
+
+  doLast {
+    if (!identityIcon.exists()) {
+      throw new GradleException("icon not found: ${identityIcon.absolutePath}")
+    }
+    if (!identityBranding.exists()) {
+      throw new GradleException("brandingSvg not found: ${identityBranding.absolutePath}")
+    }
+    mipmapDirs.each { dir ->
+      def dest = file("src/main/res/${dir}/ic_launcher.png")
+      dest.parentFile.mkdirs()
+      if (identityIcon.canonicalFile != dest.canonicalFile) {
+        dest.bytes = identityIcon.bytes
+      }
+    }
+    staleBrandingOutputs.each { stale ->
+      if (stale.exists()) {
+        stale.delete()
+      }
+    }
+    brandingOutput.parentFile.mkdirs()
+    if (identityBranding.canonicalFile != brandingOutput.canonicalFile) {
+      brandingOutput.bytes = identityBranding.bytes
+    }
+  }
+}
+
+tasks.register('syncAppIdentityConfig') {
+  def configOutput = file('src/main/assets/config.json')
+  def shortcutsOutput = file('src/main/assets/shortcut-buttons.json')
+  inputs.file(identityFile)
+  outputs.file(configOutput)
+  outputs.file(shortcutsOutput)
+  doLast {
+    def link = String.valueOf(appIdentity.defaultLink ?: '').trim()
+    if (!link || !(link ==~ /^https?:\/\/.+/)) {
+      throw new GradleException("defaultLink must be an http(s) URL in app-identity.json")
+    }
+    def reloadHours = 12
+    if (appIdentity.reloadHours != null) {
+      reloadHours = appIdentity.reloadHours instanceof Number
+        ? appIdentity.reloadHours.intValue()
+        : Integer.parseInt(String.valueOf(appIdentity.reloadHours))
+    }
+    if (reloadHours < 0 || reloadHours > 168) {
+      throw new GradleException("reloadHours must be between 0 and 168")
+    }
+    def defaultOrigin = new URI(link).toURL().getProtocol() + "://" + new URI(link).toURL().getAuthority()
+    def buttons = []
+    def rawButtons = appIdentity.shortcutButtons
+    if (rawButtons instanceof List) {
+      rawButtons.eachWithIndex { item, index ->
+        def name = String.valueOf(item?.name ?: item?.label ?: '').trim()
+        def buttonLink = String.valueOf(item?.link ?: item?.path ?: '').trim()
+        if (!name || !buttonLink) {
+          throw new GradleException("shortcutButtons[${index}] requires non-empty name and link")
+        }
+        buttons << [name: name, link: buttonLink]
+      }
+    } else if (rawButtons != null) {
+      throw new GradleException("shortcutButtons must be an array of { name, link }")
+    }
+
+    configOutput.parentFile.mkdirs()
+    configOutput.text = """{
+  "link": ${groovy.json.JsonOutput.toJson(link)},
+  "reloadHours": ${reloadHours}
+}
+"""
+    shortcutsOutput.text = groovy.json.JsonOutput.prettyPrint(
+      groovy.json.JsonOutput.toJson([
+        defaultOrigin: defaultOrigin,
+        buttons: buttons
+      ])
+    ) + "\n"
+  }
+}
+
+tasks.named('preBuild').configure {
+  dependsOn('syncAppIdentityStrings', 'syncAppIdentityIcons', 'syncAppIdentityConfig')
+}
+
 android {
   namespace 'hk.org.ha.tkoh.displayplayer'
   compileSdk 34
 
   defaultConfig {
-    applicationId 'hk.org.ha.tkoh.displayplayer'
+    applicationId identityAppId
     minSdk 23
     targetSdk 34
-    versionCode 201
-    versionName '2.0.1'
+    versionCode identityVersionCode
+    versionName identityVersion
   }
 
   buildTypes {
@@ -27,10 +240,10 @@ android {
 
   applicationVariants.configureEach { variant ->
     variant.outputs.configureEach { output ->
-      outputFileName = "Room Display Player Demo ${variant.versionName}.apk"
+      outputFileName = "${identityArtifactBase} ${variant.versionName}.apk"
     }
   }
-  
+
   // 关闭 Release 打包的 Lint 检查
   lint {
     abortOnError false
@@ -42,6 +255,7 @@ android {
   def ksFile = file("../release_jks/tkho_display_player")
   println "Absolute Path: " + ksFile.absolutePath
   println "Exists? " + ksFile.exists()
+  println "App identity: ${identityDisplayName} v${identityVersion} (${identityVersionCode})"
 
   signingConfigs {
     release {

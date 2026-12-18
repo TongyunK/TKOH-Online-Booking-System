@@ -634,6 +634,7 @@ export class VenueManagementService {
 
 
   async listVenues(options?: { blocksFrom?: string; blocksTo?: string }) {
+    await this.systemSettingsService.revertWiseDisplayTypesIfDisabled();
     const blocksFrom = String(options?.blocksFrom ?? '').trim();
     const blocksTo = String(options?.blocksTo ?? '').trim();
     const hasBlockRange =
@@ -677,6 +678,9 @@ export class VenueManagementService {
 
 
   async createVenue(dto: UpsertVenueDto) {
+    await this.systemSettingsService.assertWiseDisplayTypeAllowed(
+      dto.displayType || 'single',
+    );
 
 
     const max = await this.prisma.venues.aggregate({ _max: { id: true } });
@@ -767,8 +771,6 @@ export class VenueManagementService {
 
 
   async updateVenue(id: string, dto: UpsertVenueDto) {
-
-
     const venueId = BigInt(id);
 
 
@@ -776,6 +778,18 @@ export class VenueManagementService {
 
 
     if (!exists) throw new NotFoundException('Venue not found');
+
+    if (dto.displayType !== undefined) {
+      await this.systemSettingsService.assertWiseDisplayTypeAllowed(
+        dto.displayType,
+        exists.displayType,
+      );
+      await this.systemSettingsService.rememberDisplayTypeBeforeWise(
+        id,
+        exists.displayType,
+        dto.displayType,
+      );
+    }
 
 
 
@@ -4863,7 +4877,7 @@ export class VenueManagementService {
 
 
   async getPublicVenueDisplay(venueIdRaw: string, dateYmd?: string) {
-
+    await this.systemSettingsService.revertWiseDisplayTypesIfDisabled();
 
     const venueIdText = String(venueIdRaw || '').trim();
 
@@ -5046,7 +5060,7 @@ export class VenueManagementService {
 
 
   async getPublicVenueMergeDisplay(dateYmd?: string) {
-
+    await this.systemSettingsService.revertWiseDisplayTypesIfDisabled();
 
     const displayDate = this.resolveVenueDisplayDate(dateYmd);
 

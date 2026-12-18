@@ -27,7 +27,11 @@ export class DataBackupMailService {
     range: DataBackupDateRange,
     receivingEmail: string,
   ): Promise<void> {
-    const to = String(receivingEmail ?? '').trim();
+    const recipients = String(receivingEmail ?? '')
+      .split(/[,;，；\n\r]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const to = recipients.join(', ');
     if (!to) {
       throw new Error('Data backup receiving email is not configured.');
     }

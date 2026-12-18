@@ -478,7 +478,9 @@ const loadAccessLists = async () => {
   tableLoading.value = true
   try {
     const [roles, depts] = await Promise.all([getAccessRoles(), getAccessDepartments()])
-    roleList.value = Array.isArray(roles) ? roles : []
+    roleList.value = (Array.isArray(roles) ? roles : []).filter(
+      (role) => String(role?.roleName || '').toLowerCase() !== 'superadmin'
+    )
     departmentList.value = Array.isArray(depts) ? depts : []
   } catch (error) {
     showNotice(getErrorMessage(error, 'Failed to load access right data'), 'Error')

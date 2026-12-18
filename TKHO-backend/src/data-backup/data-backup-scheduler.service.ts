@@ -79,20 +79,23 @@ export class DataBackupSchedulerService {
       // Auto-send off: skip silently (avoid per-minute DEBUG noise in local/cloud).
       if (!settings.dataBackupEmailEnabled) return;
 
-      const receivingEmail = String(
-        settings.dataBackupReceivingEmail ?? '',
-      ).trim();
+      const receivingEmail = this.systemSettingsService.combineDataBackupRecipientEmails(
+        settings.dataBackupReceivingEmail,
+        settings.dataBackupSuperAdminReceivingEmail,
+      );
       if (!receivingEmail) return;
 
       const sendTime = String(settings.dataBackupEmailSendTime ?? '09:00').trim();
       const interval = settings.dataBackupEmailInterval as DataBackupEmailInterval;
+      const weekday = Number(settings.dataBackupEmailWeekday ?? 1);
+      const monthDay = Number(settings.dataBackupEmailMonthDay ?? 1);
       const now = new Date();
       const todayYmd = formatYmdInTimeZone(now, APP_TIMEZONE);
       const currentHm = this.formatHmInTimeZone(now, APP_TIMEZONE);
 
       if (trigger === 'cron') {
         if (!this.isConfiguredSendMinute(now, sendTime)) return;
-        if (!this.shouldSendForInterval(interval, todayYmd)) {
+        if (!this.shouldSendForInterval(interval, todayYmd, weekday, monthDay)) {
           this.logger.debug(
             `Data backup cron skipped at ${currentHm} HKT: interval=${interval} does not apply today (${todayYmd})`,
           );
@@ -100,7 +103,13 @@ export class DataBackupSchedulerService {
         }
 
         // Include sendTime so changing Send time the same day can be re-tested.
-        const sentKey = this.buildSentKey(interval, todayYmd, sendTime);
+        const sentKey = this.buildSentKey(
+          interval,
+          todayYmd,
+          sendTime,
+          weekday,
+          monthDay,
+        );
         if (this.lastSentKey === sentKey) {
           this.logger.debug(
             `Data backup cron skipped at ${currentHm} HKT: already sent for key ${sentKey}`,
@@ -139,9 +148,10 @@ export class DataBackupSchedulerService {
     this.runInProgress = true;
     try {
       const settings = await this.systemSettingsService.getSettings();
-      const receivingEmail = String(
-        settings.dataBackupReceivingEmail ?? '',
-      ).trim();
+      const receivingEmail = this.systemSettingsService.combineDataBackupRecipientEmails(
+        settings.dataBackupReceivingEmail,
+        settings.dataBackupSuperAdminReceivingEmail,
+      );
       if (!receivingEmail) {
         const message = 'Data backup receiving email is not configured.';
         if (options.throwOnError) {
@@ -190,29 +200,48 @@ export class DataBackupSchedulerService {
   private shouldSendForInterval(
     interval: DataBackupEmailInterval,
     todayYmd: string,
+    weekday: number,
+    monthDay: number,
   ): boolean {
     if (interval === 'daily') return true;
     if (interval === 'weekly') {
-      return getIsoWeekdayInTimeZone(todayYmd, APP_TIMEZONE) === 1;
+      const targetWeekday =
+        Number.isFinite(weekday) && weekday >= 1 && weekday <= 7 ? weekday : 1;
+      return getIsoWeekdayInTimeZone(todayYmd, APP_TIMEZONE) === targetWeekday;
     }
     if (interval === 'monthly') {
-      return Number(todayYmd.slice(8, 10)) === 1;
+      const targetDay =
+        Number.isFinite(monthDay) && monthDay >= 1 && monthDay <= 31
+          ? monthDay
+          : 1;
+      const todayDay = Number(todayYmd.slice(8, 10));
+      const lastDay = this.daysInMonth(todayYmd);
+      const sendDay = Math.min(targetDay, lastDay);
+      return todayDay === sendDay;
     }
     return false;
+  }
+
+  private daysInMonth(ymd: string): number {
+    const year = Number.parseInt(ymd.slice(0, 4), 10);
+    const month = Number.parseInt(ymd.slice(5, 7), 10);
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
   }
 
   private buildSentKey(
     interval: DataBackupEmailInterval,
     todayYmd: string,
     sendTime: string,
+    weekday: number,
+    monthDay: number,
   ): string {
     const hm = String(sendTime || '').trim() || '09:00';
     if (interval === 'daily') return `${todayYmd}-daily-${hm}`;
     if (interval === 'weekly') {
       const { weekStartYmd } = getAppWeekBoundsYmd(todayYmd, APP_TIMEZONE);
-      return `${weekStartYmd}-weekly-${hm}`;
+      return `${weekStartYmd}-weekly-${weekday}-${hm}`;
     }
-    return `${todayYmd.slice(0, 7)}-monthly-${hm}`;
+    return `${todayYmd.slice(0, 7)}-monthly-${monthDay}-${hm}`;
   }
 
   private formatHmInTimeZone(date: Date, timeZone: string): string {

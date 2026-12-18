@@ -1,11 +1,12 @@
 <template>
   <header
     ref="headerRef"
-    class="app-header w-full bg-[#0A3D1F] text-white"
+    class="app-header w-full text-white"
     :class="{ 'header-stacked': headerStacked }"
+    :style="{ backgroundColor: brandingThemePrimary }"
   >
     <div ref="headerLeftRef" class="header-left flex items-center gap-3">
-      <img src="../assets/WiseSystem_icon.png" alt="Wise Logo" class="header-logo" />
+      <img :src="brandingLogoUrl" alt="System Logo" class="header-logo" />
       <h1 class="header-title text-lg">{{ headerTitle }}</h1>
     </div>
 
@@ -145,6 +146,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useAdminStore } from '@/stores/admin'
+import { useBrandingStore } from '@/stores/branding'
 import { storeToRefs } from 'pinia'
 import { useAdminPendingUsersSync } from '@/composables/useAdminPendingUsersSync'
 import { canSwitchBookingSystem } from '@/utils/systemAccess'
@@ -154,8 +156,14 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const adminStore = useAdminStore()
+const brandingStore = useBrandingStore()
 const { isAdmin, userInfo } = storeToRefs(userStore)
 const { totalPendingCount } = storeToRefs(adminStore)
+const {
+  systemName: brandingSystemName,
+  themePrimary: brandingThemePrimary,
+  logoUrl: brandingLogoUrl
+} = storeToRefs(brandingStore)
 
 const showSwitchButton = computed(() => !isAdmin.value && canSwitchBookingSystem(userInfo.value))
 
@@ -314,10 +322,11 @@ const isManageNavActive = computed(() => {
 })
 
 const headerTitle = computed(() => {
+  const name = String(brandingSystemName.value || 'TKOH').trim() || 'TKOH'
   if (route.path.includes('/admin')) {
-    return 'TKOH Venue & EV Charging Booking System'
+    return `${name} Venue & EV Charging Booking System`
   }
-  return isVenuePage.value ? 'TKOH Venue Booking' : 'TKOH EV Charging Booking'
+  return isVenuePage.value ? `${name} Venue Booking` : `${name} EV Charging Booking`
 })
 
 const switchButtonText = computed(() => {
@@ -374,6 +383,7 @@ const saveCurrentPath = () => {
   gap: 0.75rem;
   padding: 0.65rem 1.6rem;
   flex-wrap: nowrap;
+  background-color: var(--app-header-bg, #0A3D1F);
 }
 
 .header-left {

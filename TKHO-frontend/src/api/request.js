@@ -134,6 +134,9 @@ const isPublicPointsToNoteRequest = (config) =>
 const isLoginDocsRequest = (config) =>
   (config?.url || '').includes('/system-settings/login-docs')
 
+const isBrandingRequest = (config) =>
+  (config?.url || '').includes('/system-settings/branding')
+
 const isPublicBookingNoticesRequest = (config) =>
   (config?.url || '').includes('/prompt-management/public/booking-notices')
 
@@ -178,6 +181,7 @@ const skipsGlobalErrorDialog = (config) =>
   isLoginRequest(config) ||
   isPublicPointsToNoteRequest(config) ||
   isLoginDocsRequest(config) ||
+  isBrandingRequest(config) ||
   isPublicBookingNoticesRequest(config) ||
   isPublicTeaServiceDisplayRequest(config) ||
   isPublicVenueDisplayRequest(config) ||

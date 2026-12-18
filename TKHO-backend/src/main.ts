@@ -12,6 +12,7 @@ async function bootstrap() {
   const uploadsRoot = join(process.cwd(), 'uploads');
   await fs.mkdir(join(uploadsRoot, 'venues'), { recursive: true });
   await fs.mkdir(join(uploadsRoot, 'display'), { recursive: true });
+  await fs.mkdir(join(uploadsRoot, 'branding'), { recursive: true });
 
   app.enableCors({ origin: true, credentials: true });
   app.use('/api/uploads', expressStatic(uploadsRoot));

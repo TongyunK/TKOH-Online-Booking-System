@@ -9,7 +9,9 @@ import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { ApprovePendingDto } from './dto/approve-pending.dto';
+import { CreateSuperAdminDto } from './dto/create-super-admin.dto';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateSuperAdminDto } from './dto/update-super-admin.dto';
 import {
   ListPendingUsersQuery,
   ListUsersQuery,
@@ -31,6 +33,11 @@ import {
 } from '../common/user-quota';
 import { UpsertYearlyQuotaDto } from './dto/upsert-yearly-quota.dto';
 import { SystemSettingsService } from '../system-settings/system-settings.service';
+import {
+  corpUserIdRuleMessage,
+  isValidCorpUserId,
+  sanitizeCorpUserId,
+} from '../common/corp-user-id-rule';
 
 const MAX_PAGE_SIZE = 100;
 const MAX_EXPORT_SIZE = 5000;
@@ -65,6 +72,22 @@ export class UserManagementService {
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
   ) {}
+
+  /** Sanitize + validate CORP User ID against Administrator rule / length. */
+  private async normalizeCorpId(raw: unknown): Promise<string> {
+    const policy = await this.systemSettings.getCorpUserIdPolicy();
+    const lengths = {
+      minLength: policy.minLength,
+      maxLength: policy.maxLength,
+    };
+    const corpId = sanitizeCorpUserId(raw, policy.rule, lengths);
+    if (!isValidCorpUserId(corpId, policy.rule, lengths)) {
+      throw new BadRequestException(
+        corpUserIdRuleMessage(policy.rule, lengths),
+      );
+    }
+    return corpId;
+  }
 
   /** Count Active users that consume the capacity limit (excludes system-hidden accounts). */
   private async countActiveUsersForCapacity(): Promise<number> {
@@ -107,17 +130,15 @@ export class UserManagementService {
 
   private async assertTargetUserVisibleToActor(
     id: bigint,
-    auth: { isSuperAdmin?: boolean; role?: string } | null | undefined,
+    _auth: { isSuperAdmin?: boolean; role?: string } | null | undefined,
   ) {
     const user = await this.prisma.user.findUnique({
       where: { id },
       select: { id: true, access_roles: { select: { role_name: true } } },
     });
     if (!user) throw new NotFoundException('User not found');
-    if (isSuperAdminAuth(auth)) return user;
-
-    const targetRole = user.access_roles?.role_name ?? '';
-    if (isSuperAdminRole(targetRole)) {
+    // SuperAdmin accounts are not managed via general User Management APIs
+    if (isSuperAdminRole(user.access_roles?.role_name ?? '')) {
       throw new NotFoundException('User not found');
     }
     return user;
@@ -463,7 +484,7 @@ export class UserManagementService {
   }
 
   async submitPendingUser(dto: SubmitPendingUserDto) {
-    const corpId = dto.corpId.trim();
+    const corpId = await this.normalizeCorpId(dto.corpId);
     const firstName = String(dto.firstName ?? '').trim();
     const lastName = dto.lastName.trim();
     const employeeNo = dto.employeeNo?.trim() || null;
@@ -610,14 +631,13 @@ export class UserManagementService {
   }
 
   private buildUserListWhere(
-    auth: { isSuperAdmin?: boolean; role?: string } | undefined,
+    _auth: { isSuperAdmin?: boolean; role?: string } | undefined,
     query: ListUsersQuery,
     options?: { applyColumnFilters?: boolean },
   ): Prisma.UserWhereInput {
     const and: Prisma.UserWhereInput[] = [];
-    if (!isSuperAdminAuth(auth)) {
-      and.push(this.hideSuperAdminWhere());
-    }
+    // SuperAdmin accounts are managed on Administrator > SuperAdmins only
+    and.push(this.hideSuperAdminWhere());
     const statusWhere = this.buildUserStatusScopeWhere(query.statusScope);
     if (statusWhere) and.push(statusWhere);
     const keywordWhere = this.buildUserKeywordWhere(query.q);
@@ -946,14 +966,14 @@ export class UserManagementService {
     };
   }
 
-  async getUser(id: string, auth?: { isSuperAdmin?: boolean; role?: string }) {
+  async getUser(id: string, _auth?: { isSuperAdmin?: boolean; role?: string }) {
     const bid = BigInt(id);
     const user = await this.prisma.user.findUnique({
       where: { id: bid },
       select: userSelect,
     });
     if (!user) throw new NotFoundException('User not found');
-    if (!isSuperAdminAuth(auth) && isSuperAdminRole(user.access_roles?.role_name ?? '')) {
+    if (isSuperAdminRole(user.access_roles?.role_name ?? '')) {
       throw new NotFoundException('User not found');
     }
     const [mapped] = await this.attachCurrentYearQuota([user]);
@@ -1005,7 +1025,7 @@ export class UserManagementService {
       },
     });
     if (!user) throw new NotFoundException('User not found');
-    if (!isSuperAdminAuth(auth) && isSuperAdminRole(user.access_roles?.role_name ?? '')) {
+    if (isSuperAdminRole(user.access_roles?.role_name ?? '')) {
       throw new NotFoundException('User not found');
     }
 
@@ -1193,11 +1213,262 @@ export class UserManagementService {
     return this.getUserYearlyQuotas(id, auth);
   }
 
+  private readonly superAdminSelect = {
+    id: true,
+    corpId: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    status: true,
+    createdAt: true,
+  } as const;
+
+  private mapSuperAdminRow(u: {
+    id: bigint;
+    corpId: string;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+    status: string | null;
+    createdAt: Date | null;
+  }) {
+    return {
+      id: String(u.id),
+      corpId: u.corpId,
+      firstName: u.firstName ?? '',
+      lastName: u.lastName ?? '',
+      email: u.email ?? '',
+      status: u.status ?? '',
+      createdAt: u.createdAt?.toISOString?.() ?? null,
+      displayName: formatUserDisplayName(u),
+    };
+  }
+
+  private async assertTargetIsSuperAdmin(id: bigint) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        corpId: true,
+        status: true,
+        access_roles: { select: { role_name: true } },
+      },
+    });
+    if (!user || !isSuperAdminRole(user.access_roles?.role_name)) {
+      throw new NotFoundException('SuperAdmin not found');
+    }
+    return user;
+  }
+
+  private assertNotSelfSuperAdminAction(
+    targetId: bigint,
+    auth: { sub?: unknown } | null | undefined,
+    action: 'delete' | 'deactivate',
+  ) {
+    const sub = String(auth?.sub ?? '').trim();
+    if (sub && sub === String(targetId)) {
+      throw new BadRequestException(
+        action === 'delete'
+          ? 'You cannot delete your own SuperAdmin account'
+          : 'You cannot deactivate your own SuperAdmin account',
+      );
+    }
+  }
+
+  private async assertOtherActiveSuperAdminRemains(excludeId: bigint) {
+    const remaining = await this.prisma.user.count({
+      where: {
+        id: { not: excludeId },
+        status: { equals: 'Active', mode: 'insensitive' },
+        access_roles: {
+          is: { role_name: { equals: 'SuperAdmin', mode: 'insensitive' } },
+        },
+      },
+    });
+    if (remaining < 1) {
+      throw new BadRequestException(
+        'At least one Active SuperAdmin account must remain',
+      );
+    }
+  }
+
+  /** SuperAdmin only: list SuperAdmin accounts */
+  async listSuperAdmins() {
+    const rows = await this.prisma.user.findMany({
+      where: {
+        access_roles: {
+          is: { role_name: { equals: 'SuperAdmin', mode: 'insensitive' } },
+        },
+      },
+      orderBy: { id: 'asc' },
+      select: this.superAdminSelect,
+    });
+    return rows.map((u) => this.mapSuperAdminRow(u));
+  }
+
+  /** SuperAdmin only: create another SuperAdmin account */
+  async createSuperAdmin(
+    dto: CreateSuperAdminDto,
+    auth?: { isSuperAdmin?: boolean; role?: string },
+  ) {
+    if (!isSuperAdminAuth(auth)) {
+      throw new ForbiddenException('SuperAdmin access required');
+    }
+
+    const corpId = await this.normalizeCorpId(dto.corpId);
+
+    const role = await this.prisma.access_roles.findFirst({
+      where: { role_name: { equals: 'SuperAdmin', mode: 'insensitive' } },
+    });
+    if (!role) {
+      throw new BadRequestException('SuperAdmin role is not configured');
+    }
+
+    const id = await this.nextUserId();
+    const firstName = String(dto.firstName ?? '').trim();
+    const lastName = String(dto.lastName ?? '').trim() || 'SuperAdmin';
+    const email = String(dto.email ?? '').trim() || null;
+
+    try {
+      const created = await this.prisma.user.create({
+        data: {
+          id,
+          corpId,
+          password: bcrypt.hashSync(dto.password, 10),
+          firstName,
+          lastName,
+          email,
+          accessRoleId: role.id,
+          annualQuotaEv: -1,
+          usedQuotaEv: 0,
+          annualQuotaVenue: -1,
+          usedQuotaVenue: 0,
+          status: 'Active',
+        },
+        select: this.superAdminSelect,
+      });
+      return this.mapSuperAdminRow(created);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('CORP User ID already exists');
+      }
+      throw e;
+    }
+  }
+
+  /** SuperAdmin only: update another SuperAdmin account */
+  async updateSuperAdmin(
+    id: string,
+    dto: UpdateSuperAdminDto,
+    auth?: { isSuperAdmin?: boolean; role?: string; sub?: unknown },
+  ) {
+    if (!isSuperAdminAuth(auth)) {
+      throw new ForbiddenException('SuperAdmin access required');
+    }
+    const bid = BigInt(id);
+    await this.assertTargetIsSuperAdmin(bid);
+
+    const data: Prisma.UserUncheckedUpdateInput = {};
+    if (dto.corpId !== undefined) {
+      data.corpId = await this.normalizeCorpId(dto.corpId);
+    }
+    if (dto.firstName !== undefined) {
+      data.firstName = String(dto.firstName ?? '').trim();
+    }
+    if (dto.lastName !== undefined) {
+      data.lastName = String(dto.lastName ?? '').trim() || 'SuperAdmin';
+    }
+    if (dto.email !== undefined) {
+      data.email = String(dto.email ?? '').trim() || null;
+    }
+    const password = String(dto.password ?? '').trim();
+    if (password) {
+      data.password = bcrypt.hashSync(password, 10);
+    }
+
+    try {
+      const updated = await this.prisma.user.update({
+        where: { id: bid },
+        data,
+        select: this.superAdminSelect,
+      });
+      return this.mapSuperAdminRow(updated);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('CORP User ID already exists');
+      }
+      throw e;
+    }
+  }
+
+  /** SuperAdmin only: activate / deactivate a SuperAdmin account */
+  async updateSuperAdminStatus(
+    id: string,
+    statusFe: string,
+    auth?: { isSuperAdmin?: boolean; role?: string; sub?: unknown },
+  ) {
+    if (!isSuperAdminAuth(auth)) {
+      throw new ForbiddenException('SuperAdmin access required');
+    }
+    const bid = BigInt(id);
+    const target = await this.assertTargetIsSuperAdmin(bid);
+    const nextStatusDb = this.statusToDb(statusFe);
+    if (nextStatusDb !== 'Active' && nextStatusDb !== 'Inactive') {
+      throw new BadRequestException('Status must be Active or Inactive');
+    }
+
+    const wasActive = String(target.status ?? '').toLowerCase() === 'active';
+    if (nextStatusDb === 'Inactive' && wasActive) {
+      this.assertNotSelfSuperAdminAction(bid, auth, 'deactivate');
+      await this.assertOtherActiveSuperAdminRemains(bid);
+    }
+
+    const actorName =
+      nextStatusDb === 'Inactive'
+        ? await this.resolveActorDisplayName(auth)
+        : null;
+    const data: Prisma.UserUpdateInput = { status: nextStatusDb };
+    Object.assign(data, this.inactiveFieldsForStatus(statusFe, actorName));
+
+    const updated = await this.prisma.user.update({
+      where: { id: bid },
+      data,
+      select: this.superAdminSelect,
+    });
+    return this.mapSuperAdminRow(updated);
+  }
+
+  /** SuperAdmin only: delete a SuperAdmin account */
+  async deleteSuperAdmin(
+    id: string,
+    auth?: { isSuperAdmin?: boolean; role?: string; sub?: unknown },
+  ) {
+    if (!isSuperAdminAuth(auth)) {
+      throw new ForbiddenException('SuperAdmin access required');
+    }
+    const bid = BigInt(id);
+    const target = await this.assertTargetIsSuperAdmin(bid);
+    this.assertNotSelfSuperAdminAction(bid, auth, 'delete');
+    if (String(target.status ?? '').toLowerCase() === 'active') {
+      await this.assertOtherActiveSuperAdminRemains(bid);
+    }
+
+    try {
+      await this.prisma.user.delete({ where: { id: bid } });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
+        throw new NotFoundException('SuperAdmin not found');
+      }
+      throw e;
+    }
+    return { ok: true };
+  }
+
   async createUser(
     dto: CreateUserDto,
     auth?: { isSuperAdmin?: boolean; role?: string; sub?: unknown },
   ) {
-    const corpId = dto.corpId.trim();
+    const corpId = await this.normalizeCorpId(dto.corpId);
     const departmentId = await this.resolveDepartmentId(dto.department);
     const accessRoleId = await this.resolveAccessRoleId(dto.role);
     this.assertCanAssignRole(dto.role, auth);
@@ -1265,7 +1536,7 @@ export class UserManagementService {
     await this.assertTargetUserVisibleToActor(bid, auth);
 
     const data: Prisma.UserUncheckedUpdateInput = {};
-    if (dto.corpId !== undefined) data.corpId = dto.corpId.trim();
+    if (dto.corpId !== undefined) data.corpId = await this.normalizeCorpId(dto.corpId);
     if (dto.firstName !== undefined) data.firstName = dto.firstName.trim();
     if (dto.lastName !== undefined) data.lastName = dto.lastName.trim();
     if (dto.employeeNo !== undefined) data.employeeNo = String(dto.employeeNo ?? '').trim() || null;
@@ -1585,7 +1856,7 @@ export class UserManagementService {
       throw new BadRequestException('Pending user already handled');
     }
 
-    const corpId = (dto.corpId ?? p.corp_id).trim();
+    const corpId = await this.normalizeCorpId(dto.corpId ?? p.corp_id);
     const firstName =
       dto.firstName !== undefined ? dto.firstName.trim() : (p.first_name ?? '');
     const lastName =

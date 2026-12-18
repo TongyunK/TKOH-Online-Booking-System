@@ -18,6 +18,7 @@ import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import { Public } from '../auth/decorators/public.decorator';
 import { VenueManagementService } from './venue-management.service';
+import { SystemSettingsService } from '../system-settings/system-settings.service';
 import { UpsertVenueDto } from './dto/upsert-venue.dto';
 import { PublishVenueWindowDto } from './dto/publish-venue-window.dto';
 import { CreateVenueBlockDto } from './dto/create-venue-block.dto';
@@ -37,7 +38,10 @@ import { VenueMergePublicDisplayQueryDto } from './dto/venue-merge-public-displa
 @ApiBearerAuth()
 @Controller('api/venue-management')
 export class VenueManagementController {
-  constructor(private readonly venueService: VenueManagementService) {}
+  constructor(
+    private readonly venueService: VenueManagementService,
+    private readonly systemSettingsService: SystemSettingsService,
+  ) {}
 
   @Public()
   @Get('public/tea-service-display')
@@ -133,7 +137,14 @@ export class VenueManagementController {
   }
 
   @Patch('booking-window')
-  publishVenueWindow(@Body() dto: PublishVenueWindowDto) {
+  async publishVenueWindow(
+    @Req() req: { user?: { isSuperAdmin?: boolean; role?: string } },
+    @Body() dto: PublishVenueWindowDto,
+  ) {
+    await this.systemSettingsService.assertCanEditBookingDateRange(
+      req.user,
+      'venueBookingDateRange',
+    );
     return this.venueService.publishVenueWindow(dto);
   }
 

@@ -1,11 +1,12 @@
 {
-  "name": "tkoh-display-player",
-  "version": "2.0.1",
+  "name": "Room-Display-Player-Demo",
+  "version": "2.0.4",
   "description": "TKOH hospital display kiosk player for Windows",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "pack": "electron-builder --win nsis"
+    "sync:identity": "node ../scripts/sync-app-identity.js",
+    "start": "npm run sync:identity && electron .",
+    "pack": "node ../scripts/pack-windows.js"
   },
   "author": "TKOH",
   "license": "UNLICENSED",
@@ -14,7 +15,7 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "hk.org.ha.tkoh.displayplayer",
+    "appId": "hk.wisesystem.displayplayer.demo",
     "productName": "Room Display Player Demo",
     "files": [
       "main.js",
@@ -23,8 +24,9 @@
       "settings.html",
       "settingsPreload.js",
       "config.json",
-      "icon.ico",
-      "WiseSystem_icon.svg"
+      "icon.png",
+      "shortcut-buttons.json",
+      "WiseSystem_icon.png"
     ],
     "directories": {
       "buildResources": "build"
@@ -35,14 +37,16 @@
         "to": "config.json"
       },
       {
-        "from": "icon.ico",
-        "to": "WiseSystem.ico"
+        "from": "icon.png",
+        "to": "app-icon.png"
       }
     ],
     "win": {
       "target": "nsis",
       "icon": "icon.ico",
-      "artifactName": "Room Display Player Demo ${version}.${ext}"
+      "artifactName": "Room-Display-Player-Demo-${version}.${ext}",
+      "signAndEditExecutable": true,
+      "signExecutable": false
     },
     "nsis": {
       "runAfterFinish": false,
@@ -51,7 +55,9 @@
       "shortcutName": "Room Display Player Demo",
       "include": "installer.nsh",
       "installerIcon": "icon.ico",
-      "uninstallerIcon": "icon.ico"
-    }
+      "uninstallerIcon": "icon.ico",
+      "uninstallDisplayName": "Room Display Player Demo"
+    },
+    "executableName": "Room Display Player Demo"
   }
 }

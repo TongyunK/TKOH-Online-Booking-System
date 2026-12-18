@@ -229,6 +229,15 @@ const routes = [
         meta: {
           title: 'Admin - System Settings'
         }
+      },
+      {
+        path: 'administrator',
+        name: 'AdminAdministrator',
+        component: () => import('../components/admin/AppearanceSettings.vue'),
+        meta: {
+          title: 'Admin - Administrator',
+          requiresSuperAdmin: true
+        }
       }
     ],
     meta: {
@@ -259,6 +268,14 @@ router.beforeEach((to, from, next) => {
     useStatusDialogStore().show(getDeniedSystemMessage(deniedSystem || 'unknown'), 'error')
     next(defaultHomeForUser(userStore.userInfo))
     return
+  }
+
+  if (to.matched.some((record) => record.meta?.requiresSuperAdmin)) {
+    if (!userStore.userInfo?.isSuperAdmin) {
+      useStatusDialogStore().show('SuperAdmin access required.', 'error')
+      next('/admin')
+      return
+    }
   }
 
   if (to.path === '/login' && userStore.token) {

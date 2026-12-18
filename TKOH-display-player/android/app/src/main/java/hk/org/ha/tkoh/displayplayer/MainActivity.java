@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
     root.setBackgroundColor(BRAND_NAVY);
 
     loadingView = new TextView(this);
-    loadingView.setText("Room Display Player Demo\nConnecting…");
+    loadingView.setText(displayName() + "\nConnecting…");
     loadingView.setTextColor(0xFFE2E8F0);
     loadingView.setBackgroundColor(BRAND_NAVY);
     loadingView.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
@@ -280,6 +280,11 @@ public class MainActivity extends Activity {
     networkCallback = null;
   }
 
+  /** Display name from app-identity.json → strings.xml (synced by Gradle / npm). */
+  private String displayName() {
+    return getString(R.string.app_name);
+  }
+
   private void showLoading(String text) {
     if (loadingView == null) return;
     loadingView.setText(text);
@@ -302,7 +307,7 @@ public class MainActivity extends Activity {
         ? "Server unreachable\n(check VPN / firewall / IP)"
         : "No network connection\nWaiting for Wi‑Fi…";
     showLoading(
-        "Room Display Player Demo\n"
+        displayName() + "\n"
             + netHint + "\n"
             + desc + "\n"
             + (online ? "Retrying…" : "Will retry when online")
@@ -348,7 +353,7 @@ public class MainActivity extends Activity {
     failReload = () -> {
       if (webView == null || targetUrl == null || targetUrl.isEmpty()) return;
       if (!isNetworkLikelyUp()) {
-        showLoading("Room Display Player Demo\nNo network connection\nWaiting for Wi‑Fi…");
+        showLoading(displayName() + "\nNo network connection\nWaiting for Wi‑Fi…");
         scheduleFailReload();
         return;
       }
@@ -455,7 +460,7 @@ public class MainActivity extends Activity {
   private void beginWaitForContentReady() {
     stopContentReadyPoll();
     contentReadyAttempts = 0;
-    showLoading("Room Display Player Demo\nLoading content…\n(slow network, please wait)");
+    showLoading(displayName() + "\nLoading content…\n(slow network, please wait)");
     contentReadyPoll = new Runnable() {
       @Override
       public void run() {
@@ -470,7 +475,7 @@ public class MainActivity extends Activity {
           int sec = contentReadyAttempts * (int) (CONTENT_READY_POLL_MS / 1000);
           if (sec < 1) sec = contentReadyAttempts * 300 / 1000;
           showLoading(
-              "Room Display Player Demo\nLoading content…\n"
+              displayName() + "\nLoading content…\n"
                   + "(network may be slow: " + Math.max(1, contentReadyAttempts * 300 / 1000) + "s)"
           );
         }
@@ -597,7 +602,7 @@ public class MainActivity extends Activity {
     JSONObject config = configStore.load();
     targetUrl = DisplayUrl.build(config);
     stopContentReadyPoll();
-    showLoading("Room Display Player Demo\nConnecting…\n" + targetUrl);
+    showLoading(displayName() + "\nConnecting…\n" + targetUrl);
     loadDisplayUrl(targetUrl, bypassCache);
     schedulePeriodicReload(config.optInt("reloadHours", 12));
   }

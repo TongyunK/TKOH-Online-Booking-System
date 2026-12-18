@@ -28,6 +28,26 @@ export function createUser (payload) {
   return request.post('/user-management/users', payload)
 }
 
+export function listSuperAdmins () {
+  return request.get('/user-management/superadmins')
+}
+
+export function createSuperAdmin (payload) {
+  return request.post('/user-management/superadmins', payload)
+}
+
+export function updateSuperAdmin (id, payload) {
+  return request.patch(`/user-management/superadmins/${id}`, payload)
+}
+
+export function updateSuperAdminStatus (id, status) {
+  return request.patch(`/user-management/superadmins/${id}/status`, { status })
+}
+
+export function deleteSuperAdmin (id) {
+  return request.delete(`/user-management/superadmins/${id}`)
+}
+
 export function updateUser (id, payload) {
   return request.patch(`/user-management/users/${id}`, payload)
 }

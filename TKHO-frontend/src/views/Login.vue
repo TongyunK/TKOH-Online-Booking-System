@@ -1,10 +1,10 @@
 <template>
   <div class="login-container flex flex-col bg-[#f8ecdd]" :class="{ 'login-compact': loginCompact }">
-    <header class="login-header w-full">
+    <header class="login-header w-full" :style="{ backgroundColor: brandingThemePrimary }">
       <div class="header-content">
-        <img src="../assets/WiseSystem_icon.png" alt="Wise Logo" class="login-header-logo" />
+        <img :src="brandingLogoUrl" alt="System Logo" class="login-header-logo" />
         <h1 class="login-title">
-          <span class="title-main">TKOH</span>
+          <span class="title-main">{{ brandingSystemName }}</span>
           <span class="title-subtitle">GA Service Center</span>
         </h1>
       </div>
@@ -49,6 +49,7 @@
               v-model="loginForm.corpId"
               size="large"
               class="login-input input-with-prefix"
+              :maxlength="brandingCorpUserIdMaxLength"
               @input="onCorpIdInput"
             >
               <template #prefix>
@@ -134,7 +135,9 @@
 <script setup>
 import { computed, ref, reactive, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { storeToRefs } from 'pinia'
 import { useUserStore } from '../stores/user'
+import { useBrandingStore } from '../stores/branding'
 import { useStatusDialogStore } from '@/stores/statusDialog'
 import { login as loginApi } from '../api/auth'
 import { getPublicPointsToNote } from '@/api/promptManagement'
@@ -143,11 +146,21 @@ import { getMockPromptList } from '@/mocks/mockData'
 import { formatPointsToNoteForDisplay } from '@/utils/pointsToNoteHtml'
 import { canAccessSystem, canAccessPath, getDeniedSystemMessage, systemForPath } from '@/utils/systemAccess'
 import { todayYmdInAppTimeZone } from '@/utils/appTimezone'
+import { sanitizeCorpUserIdForLogin } from '@/utils/corpUserIdRule'
 import '@/styles/rich-content.css'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const brandingStore = useBrandingStore()
+const {
+  systemName: brandingSystemName,
+  themePrimary: brandingThemePrimary,
+  logoUrl: brandingLogoUrl,
+  corpUserIdRule: brandingCorpUserIdRule,
+  corpUserIdMinLength: brandingCorpUserIdMinLength,
+  corpUserIdMaxLength: brandingCorpUserIdMaxLength
+} = storeToRefs(brandingStore)
 const loginFormRef = ref(null)
 const loading = ref(false)
 const statusDialogStore = useStatusDialogStore()
@@ -163,7 +176,10 @@ const loginForm = reactive({
 })
 
 function sanitizeCorpId (raw) {
-  return String(raw ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+  return sanitizeCorpUserIdForLogin(raw, brandingCorpUserIdRule.value, {
+    minLength: brandingCorpUserIdMinLength.value,
+    maxLength: brandingCorpUserIdMaxLength.value
+  })
 }
 
 function onCorpIdInput (val) {
@@ -316,6 +332,7 @@ function scheduleLoginFit () {
 }
 
 onMounted(() => {
+  void brandingStore.fetchBranding()
   syncViewportWidthPx()
   window.addEventListener('resize', syncViewportWidthPx, { passive: true })
   window.addEventListener('resize', scheduleLoginFit, { passive: true })
@@ -463,7 +480,7 @@ const handleLogin = async () => {
   min-height: var(--app-header-height, 60px);
   padding: 0.65rem 1.6rem; /* 与内页 AppHeader 一致 */
   box-sizing: border-box;
-  background: #0A3D1F;
+  background: var(--app-header-bg, #0A3D1F);
   color: #ffffff;
   display: flex;
   align-items: center;

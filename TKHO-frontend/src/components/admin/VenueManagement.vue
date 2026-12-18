@@ -224,7 +224,7 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="Booking Date Range" name="bookingWindow">
+        <el-tab-pane v-if="canEditBookingDateRange" label="Booking Date Range" name="bookingWindow">
           <div class="booking-window-card">
             <div class="booking-window-header">
               <h3>Venue Booking Date Range</h3>
@@ -330,15 +330,19 @@
               Single
             </button>
             <button
+              v-if="enableWiseDisplayUi"
               type="button"
               :class="['type-btn', 'type-btn-wise', { active: formData.displayType === 'wise' }]"
+              :disabled="!enableWiseDisplayUi"
               @click="formData.displayType = 'wise'"
             >
               Wise Dark
             </button>
             <button
+              v-if="enableWiseDisplayUi"
               type="button"
               :class="['type-btn', 'type-btn-light', { active: formData.displayType === 'light' }]"
+              :disabled="!enableWiseDisplayUi"
               @click="formData.displayType = 'light'"
             >
               Wise Light
@@ -553,8 +557,12 @@ import {
   deleteVenueBlock,
   uploadVenueImage
 } from '@/api/venueManagement'
+import { getSystemFeatures, getSystemSettings } from '@/api/systemSettings'
 import { loadProtectedAssetUrl } from '@/utils/apiAsset'
 import { formatVenueDailyBookingWindowLabel } from '@/utils/venueDailyBookingWindow'
+
+const enableWiseDisplayUi = ref(false)
+const canEditBookingDateRange = ref(false)
 
 function normalizeTeaServiceAvailable (value, defaultValue = true) {
   if (value === true || value === 'true') return true
@@ -979,8 +987,32 @@ watch(showBlockDialog, (val) => {
   if (val) updateBlockTableMaxHeight()
 })
 
+async function loadFeatureFlags () {
+  try {
+    const data = await getSystemFeatures()
+    enableWiseDisplayUi.value = data?.enableWiseDisplayUi === true
+  } catch (e) {
+    console.error(e)
+    enableWiseDisplayUi.value = false
+  }
+}
+
+async function loadBookingDateRangeAccess () {
+  try {
+    const data = await getSystemSettings()
+    canEditBookingDateRange.value = Array.isArray(data?.adminOpenKeys)
+      && data.adminOpenKeys.includes('venueBookingDateRange')
+  } catch {
+    canEditBookingDateRange.value = false
+  }
+  if (!canEditBookingDateRange.value && activeMainTab.value === 'bookingWindow') {
+    activeMainTab.value = 'venueList'
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([loadVenueList(), loadVenueWindow()])
+  await loadFeatureFlags()
+  await Promise.all([loadBookingDateRangeAccess(), loadVenueList(), loadVenueWindow()])
   updateBlockDialogModalSize()
   blockDialogMq = window.matchMedia(BLOCK_MODAL_MQ)
   blockDialogMq.addEventListener('change', updateBlockDialogModalSize)

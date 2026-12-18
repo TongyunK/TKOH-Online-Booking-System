@@ -895,6 +895,10 @@ export class VenueCalendarService {
     const notes = this.buildNotesPayload(dto);
     const attendees = dto.attendeeCount ?? 1;
     const teaRequired = Boolean(dto.teaServiceRequired);
+    const adminAutoApprove =
+      isAdminRole(auth) &&
+      !(await this.systemSettingsService.getVenueAdminBookingRequireApproval());
+    const now = new Date();
 
     const created = await this.prisma.$transaction(async (tx) => {
       await consumeVenueQuota(tx, reservedByUserId, bookingDate);
@@ -911,11 +915,17 @@ export class VenueCalendarService {
           notes,
           status: 'confirmed',
           bookingType: 'venue',
-          approvalStatus: 'pending',
+          approvalStatus: adminAutoApprove ? 'approved' : 'pending',
           teaServiceRequired: teaRequired,
           displayOnHomepage: dto.displayOnHomepage ?? false,
-          submittedAt: new Date(),
+          submittedAt: now,
           submitterUserId: actorUserId,
+          ...(adminAutoApprove
+            ? {
+                handleByUserId: actorUserId,
+                handledAt: now,
+              }
+            : {}),
         },
         include: bookingInclude,
       });

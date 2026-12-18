@@ -1654,7 +1654,9 @@ async function loadRoleAndDepartmentOptions () {
     getAccessRoles(),
     getAccessDepartments()
   ])
-  accessRoleRows.value = Array.isArray(rolesRes) ? rolesRes : []
+  accessRoleRows.value = (Array.isArray(rolesRes) ? rolesRes : []).filter(
+    (r) => String(r?.roleName || '').toLowerCase() !== 'superadmin'
+  )
   roleOptions.value = accessRoleRows.value.map((r) => r.roleName)
   const depts = Array.isArray(deptsRes) ? deptsRes : []
   departmentRows.value = depts

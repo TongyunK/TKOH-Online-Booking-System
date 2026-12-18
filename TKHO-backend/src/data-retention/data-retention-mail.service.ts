@@ -19,7 +19,11 @@ export class DataRetentionMailService {
   }
 
   async sendPurgeReport(summary: DataRetentionPurgeSummary): Promise<void> {
-    const to = await this.systemSettingsService.getDataRetentionOpsEmail();
+    const recipients = this.systemSettingsService
+      .parseDataBackupReceivingEmails(
+        await this.systemSettingsService.getDataRetentionOpsEmail(),
+      );
+    const to = recipients.join(', ');
     if (!to) {
       this.logger.warn(
         'Data retention ops email is not configured; skip purge notification.',

@@ -8,10 +8,14 @@ import {
   IsUrl,
   Matches,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
-import { DATA_BACKUP_EMAIL_INTERVALS } from '../system-setting.keys';
+import {
+  CORP_USER_ID_RULES,
+  DATA_BACKUP_EMAIL_INTERVALS,
+} from '../system-setting.keys';
 
 export class UpdateSystemSettingsDto {
   @IsOptional()
@@ -75,6 +79,10 @@ export class UpdateSystemSettingsDto {
   venueMeetingEventTitleMaxLength?: number;
 
   @IsOptional()
+  @IsBoolean()
+  venueAdminBookingRequireApproval?: boolean;
+
+  @IsOptional()
   @ValidateIf((_, value) => value != null && String(value).trim() !== '')
   @IsEmail()
   dataBackupReceivingEmail?: string;
@@ -90,6 +98,18 @@ export class UpdateSystemSettingsDto {
   dataBackupEmailInterval?: string;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  dataBackupEmailWeekday?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dataBackupEmailMonthDay?: number;
+
+  @IsOptional()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
     message: 'dataBackupEmailSendTime must be HH:mm in 24-hour format',
@@ -99,4 +119,76 @@ export class UpdateSystemSettingsDto {
   @IsOptional()
   @IsBoolean()
   dataBackupEmailEnabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  maxActiveUsers?: number;
+
+  @IsOptional()
+  @IsIn([...CORP_USER_ID_RULES])
+  corpUserIdRule?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(64)
+  corpUserIdMinLength?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(64)
+  corpUserIdMaxLength?: number;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value != null && String(value).trim() !== '')
+  @IsEmail()
+  dataBackupSendingEmail?: string;
+
+  @IsOptional()
+  @IsString()
+  dataBackupSendingEmailHost?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  dataRetentionMonths?: number;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value != null && String(value).trim() !== '')
+  @IsEmail()
+  dataRetentionOpsEmail?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1000)
+  @Max(120_000)
+  mergeDisplayRotateIntervalMs?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(300)
+  mergeDisplayTickerDurationSeconds?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(10_000)
+  @Max(300_000)
+  displayDataPollIntervalMs?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  appSystemName?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^#([0-9A-Fa-f]{6})$/, {
+    message: 'appThemePrimary must be a hex color like #0A3D1F',
+  })
+  appThemePrimary?: string;
 }

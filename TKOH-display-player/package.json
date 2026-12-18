@@ -3,8 +3,9 @@
   "private": true,
   "description": "Run npm install / npm start from this folder; Windows player lives in ./windows",
   "scripts": {
-    "start": "npm start --prefix windows",
-    "pack": "npm run pack --prefix windows",
+    "sync:identity": "node scripts/sync-app-identity.js",
+    "start": "npm run sync:identity && npm start --prefix windows",
+    "pack": "npm run sync:identity && npm run pack --prefix windows",
     "postinstall": "npm install --prefix windows"
   }
 }

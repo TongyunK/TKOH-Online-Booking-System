@@ -192,7 +192,7 @@
   <body>
     <div class="shell">
       <div class="header">
-        <img class="badge" src="WiseSystem_icon.svg" alt="" />
+        <img class="badge" src="WiseSystem_icon.png" alt="" />
         <div class="titles">
           <h1>Display Settings</h1>
           <p>Configure this device's display URL</p>
@@ -229,18 +229,8 @@
     </div>
 
     <script>
-      const DEFAULT_ORIGIN = 'https://103.68.62.241:3243'
-      const PRESETS = [
-        { label: 'wise 1', path: '/VenueBooking/Display?venueId=8' },
-        { label: 'wise 2', path: '/VenueBooking/Display?venueId=9' },
-        { label: 'Discussion Room', path: '/VenueBooking/Display?displayType=single&venueId=4' },
-        { label: 'Function Room', path: '/VenueBooking/Display?displayType=single&venueId=5' },
-        { label: 'Lecture Theatre', path: '/VenueBooking/Display?displayType=single&venueId=6' },
-        { label: 'Auditorium', path: '/VenueBooking/Display?displayType=single&venueId=7' },
-        { label: 'Tea Service', path: '/VenueBooking/Display/TeaService' },
-        { label: 'Venue Merge Screen', path: '/VenueBooking/Display/Merge' },
-        { label: 'EV Display', path: '/evBooking/Display' }
-      ]
+      let defaultOrigin = 'https://103.68.62.241:3243'
+      let presets = []
 
       const linkInput = document.getElementById('link')
       const presetsEl = document.getElementById('presets')
@@ -249,12 +239,27 @@
         try {
           return new URL(String(link || '').trim()).origin
         } catch {
-          return DEFAULT_ORIGIN
+          return defaultOrigin
         }
       }
 
+      function presetMatchKey (preset) {
+        const link = String(preset.link || '').trim()
+        if (/^https?:\/\//i.test(link)) {
+          try {
+            const url = new URL(link)
+            return (url.pathname + url.search).toLowerCase()
+          } catch {
+            return link.toLowerCase()
+          }
+        }
+        return link.toLowerCase()
+      }
+
       function presetUrl (preset) {
-        return originFromLink(linkInput.value) + preset.path
+        const link = String(preset.link || '').trim()
+        if (/^https?:\/\//i.test(link)) return link
+        return originFromLink(linkInput.value) + link
       }
 
       function normalize (url) {
@@ -264,24 +269,45 @@
       function markActive () {
         const current = normalize(linkInput.value)
         presetsEl.querySelectorAll('.preset').forEach((btn, index) => {
-          const url = normalize(presetUrl(PRESETS[index]))
-          const path = PRESETS[index].path.toLowerCase()
-          btn.classList.toggle('active', current.includes(path))
+          const key = presetMatchKey(presets[index])
+          btn.classList.toggle('active', key && current.includes(key))
         })
       }
 
-      PRESETS.forEach((preset) => {
-        const btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = 'preset'
-        btn.textContent = preset.label
-        btn.addEventListener('click', () => {
-          linkInput.value = presetUrl(preset)
-          markActive()
-          linkInput.focus()
+      function renderPresets () {
+        presetsEl.innerHTML = ''
+        presets.forEach((preset) => {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'preset'
+          btn.textContent = preset.name
+          btn.addEventListener('click', () => {
+            linkInput.value = presetUrl(preset)
+            markActive()
+            linkInput.focus()
+          })
+          presetsEl.appendChild(btn)
         })
-        presetsEl.appendChild(btn)
-      })
+        markActive()
+      }
+
+      async function loadShortcutButtons () {
+        try {
+          const res = await fetch('shortcut-buttons.json', { cache: 'no-store' })
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          const data = await res.json()
+          if (data?.defaultOrigin) defaultOrigin = String(data.defaultOrigin)
+          presets = Array.isArray(data?.buttons)
+            ? data.buttons.map((item) => ({
+                name: String(item?.name || item?.label || '').trim(),
+                link: String(item?.link || item?.path || '').trim()
+              })).filter((item) => item.name && item.link)
+            : []
+        } catch {
+          presets = []
+        }
+        renderPresets()
+      }
 
       linkInput.addEventListener('input', markActive)
 
@@ -295,7 +321,7 @@
         const config = await window.tkohSettings.getConfig()
         linkInput.value = config.link || ''
         document.getElementById('reloadHours').value = config.reloadHours ?? 12
-        markActive()
+        await loadShortcutButtons()
       }
 
       document.getElementById('cancel').addEventListener('click', () => {
