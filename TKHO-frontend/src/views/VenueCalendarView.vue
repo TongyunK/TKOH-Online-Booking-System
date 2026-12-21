@@ -1402,9 +1402,16 @@ async function handleBookingConfirm (bookingData) {
       await updateVenueBooking(existingId, payload)
       showNotice('Booking updated successfully!', 'Success')
     } else {
-      await createVenueBooking(payload)
+      const created = await createVenueBooking(payload)
       notifyAdminPendingUpdated({ source: 'bookings' })
-      showNotice('Booking submitted and approved', 'Success')
+      const approved =
+        String(created?.approvalStatus || '').toLowerCase() === 'approved'
+      showNotice(
+        approved
+          ? 'Booking submitted and approved'
+          : 'Booking submitted and pending approval',
+        'Success'
+      )
       await userStore.refreshSessionUser()
     }
     invalidateLocalBookingsCache()
