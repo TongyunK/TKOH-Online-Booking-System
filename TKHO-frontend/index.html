@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/TKOH_logo.png" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('tkoh_branding_cache')
+          if (!raw) return
+          var cache = JSON.parse(raw)
+          var href = cache && (cache.logoPath || cache.logoUrl)
+          if (!href) return
+          var link = document.querySelector('link[rel="icon"]')
+          if (link) link.setAttribute('href', href)
+        } catch (e) {}
+      })()
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

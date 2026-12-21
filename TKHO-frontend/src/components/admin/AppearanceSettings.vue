@@ -48,7 +48,7 @@
               <div class="form-label-row">
                 <span class="form-label">
                   System Logo
-                  <span class="form-label-note">(Square PNG/WebP recommended, max 2MB. Used on Login and Header)</span>
+                  <span class="form-label-note">(Square PNG/WebP recommended, max 2MB. Used on Login, Header and browser tab)</span>
                 </span>
               </div>
               <div class="logo-block">
